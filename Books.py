@@ -1,0 +1,181 @@
+import re
+import xml.etree.ElementTree as ET
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from html.parser import HTMLParser
+from urllib.request import urlopen, Request
+from uuid import uuid4
+from pathlib import Path
+
+BOOKS_DIR = Path(__file__).parent / "Books"
+BOOKS_FILE = BOOKS_DIR / "books.xml"
+
+
+@dataclass
+class Book:
+    url: str
+    title: str = ""
+    author: str = ""
+    chapters_fetched: int = 0
+    chapters_found: int = 0
+    tags: list[str] = field(default_factory=list)
+    fetch_active: bool = True
+    has_cover: bool = False
+    id: str = field(default_factory=lambda: uuid4().hex[:12])
+    created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    modified_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+
+    @property
+    def cover_path(self) -> Path:
+        return BOOKS_DIR / self.id / "cover.jpg"
+
+
+class BooksManager:
+    def __init__(self, filepath: Path = BOOKS_FILE):
+        self.filepath = filepath
+        self._ensure_file()
+
+    def _ensure_file(self):
+        BOOKS_DIR.mkdir(parents=True, exist_ok=True)
+        if not self.filepath.exists():
+            root = ET.Element("books")
+            tree = ET.ElementTree(root)
+            tree.write(self.filepath, encoding="utf-8", xml_declaration=True)
+
+    def _load_tree(self) -> ET.ElementTree:
+        return ET.parse(self.filepath)
+
+    def _save_tree(self, tree: ET.ElementTree):
+        ET.indent(tree, space="  ")
+        tree.write(self.filepath, encoding="utf-8", xml_declaration=True)
+
+    def _book_to_element(self, book: Book) -> ET.Element:
+        e = ET.Element("book")
+        ET.SubElement(e, "url").text = book.url
+        ET.SubElement(e, "id").text = book.id
+        ET.SubElement(e, "title").text = book.title
+        ET.SubElement(e, "author").text = book.author
+        ET.SubElement(e, "chapters_fetched").text = str(book.chapters_fetched)
+        ET.SubElement(e, "chapters_found").text = str(book.chapters_found)
+        ET.SubElement(e, "tags").text = ", ".join(book.tags)
+        ET.SubElement(e, "has_cover").text = str(book.has_cover).lower()
+        ET.SubElement(e, "fetch_active").text = str(book.fetch_active).lower()
+        return e
+
+    def _element_to_book(self, e: ET.Element) -> Book:
+        return Book(
+            url=e.findtext("url", ""),
+            id=e.findtext("id", ""),
+            title=e.findtext("title", ""),
+            author=e.findtext("author", ""),
+            chapters_fetched=int(e.findtext("chapters_fetched", "0")),
+            chapters_found=int(e.findtext("chapters_found", "0")),
+            tags=[t.strip() for t in e.findtext("tags", "").split(",") if t.strip()],
+            has_cover=e.findtext("has_cover", "false") == "true",
+            fetch_active=e.findtext("fetch_active", "true") == "true",
+        )
+
+    def all_books(self) -> list[Book]:
+        tree = self._load_tree()
+        return [self._element_to_book(e) for e in tree.getroot().findall("book")]
+
+    def get_book(self, book_id: str) -> Book | None:
+        for book in self.all_books():
+            if book.id == book_id:
+                return book
+        return None
+
+    def get_book_by_url(self, url: str) -> Book | None:
+        for book in self.all_books():
+            if book.url == url:
+                return book
+        return None
+
+    def add_book(self, book: Book):
+        tree = self._load_tree()
+        tree.getroot().append(self._book_to_element(book))
+        self._save_tree(tree)
+
+    def save_cover(self, book_id: str, data: bytes):
+        cover_dir = BOOKS_DIR / book_id
+        cover_dir.mkdir(parents=True, exist_ok=True)
+        (cover_dir / "cover.jpg").write_bytes(data)
+
+
+class _PageParser(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.title = ""
+        self.author = ""
+        self.tags: list[str] = []
+        self.cover_url = ""
+        self._in_title = False
+        self._capturing_tag = False
+        self._tag_buffer = ""
+
+    def handle_starttag(self, tag, attrs):
+        attrs_dict = dict(attrs)
+        if tag == "title":
+            self._in_title = True
+        if tag == "meta":
+            name = attrs_dict.get("name", "").lower()
+            prop = attrs_dict.get("property", "").lower()
+            content = attrs_dict.get("content", "")
+            if name == "author" or name == "twitter:creator" or prop == "author":
+                self.author = content
+            if prop == "og:image" or name == "twitter:image":
+                if not self.cover_url:
+                    self.cover_url = content
+        if tag == "a":
+            cls = attrs_dict.get("class", "")
+            if "fiction-tag" in cls:
+                self._capturing_tag = True
+                self._tag_buffer = ""
+
+    def handle_endtag(self, tag):
+        if tag == "title":
+            self._in_title = False
+        if tag == "a" and self._capturing_tag:
+            text = self._tag_buffer.strip()
+            if text and text not in self.tags:
+                self.tags.append(text)
+            self._capturing_tag = False
+            self._tag_buffer = ""
+
+    def handle_data(self, data):
+        if self._in_title:
+            self.title = data.strip()
+        if self._capturing_tag:
+            self._tag_buffer += data.strip()
+
+
+def fetch_book_info(url: str) -> dict:
+    result = {"title": "", "author": "", "tags": [], "cover_url": ""}
+    if not url.strip():
+        return result
+    try:
+        req = Request(url, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"})
+        with urlopen(req, timeout=10) as resp:
+            html = resp.read().decode("utf-8", errors="replace")
+        parser = _PageParser()
+        parser.feed(html)
+        raw_title = parser.title
+        raw_title = re.sub(r"\s*\|\s*Royal\s*Road.*$", "", raw_title, flags=re.IGNORECASE).strip()
+        result["title"] = raw_title
+        result["author"] = parser.author
+        result["tags"] = parser.tags
+        result["cover_url"] = parser.cover_url
+    except Exception:
+        pass
+    return result
+
+
+def fetch_cover_image(url: str) -> bytes | None:
+    if not url:
+        return None
+    try:
+        req = Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with urlopen(req, timeout=10) as resp:
+            return resp.read()
+    except Exception:
+        return None
