@@ -6,6 +6,7 @@ from html.parser import HTMLParser
 from urllib.request import urlopen, Request
 from uuid import uuid4
 from pathlib import Path
+import html
 
 BOOKS_DIR = Path(__file__).parent / "Books"
 BOOKS_FILE = BOOKS_DIR / "books.xml"
@@ -18,8 +19,10 @@ class Book:
     author: str = ""
     chapters_fetched: int = 0
     chapters_found: int = 0
+    chapters_hidden: int = 0
     tags: list[str] = field(default_factory=list)
     fetch_active: bool = True
+    complete: bool = False
     has_cover: bool = False
     id: str = field(default_factory=lambda: uuid4().hex[:12])
     created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
@@ -28,6 +31,84 @@ class Book:
     @property
     def cover_path(self) -> Path:
         return BOOKS_DIR / self.id / "cover.jpg"
+
+
+@dataclass
+class Chapter:
+    name: str
+    date: str
+    url: str
+    hidden: bool = False
+    fetched: bool = False
+
+
+class ChaptersManager:
+    def _filepath(self, book_id: str) -> Path:
+        return BOOKS_DIR / book_id / "chapters.xml"
+
+    def _load_tree(self, book_id: str) -> ET.ElementTree:
+        path = self._filepath(book_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if not path.exists():
+            root = ET.Element("chapters")
+            tree = ET.ElementTree(root)
+            tree.write(path, encoding="utf-8", xml_declaration=True)
+            return tree
+        return ET.parse(path)
+
+    def _save_tree(self, book_id: str, tree: ET.ElementTree):
+        path = self._filepath(book_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        ET.indent(tree, space="  ")
+        tree.write(path, encoding="utf-8", xml_declaration=True)
+
+    def get_chapters(self, book_id: str) -> list[Chapter]:
+        tree = self._load_tree(book_id)
+        return [
+            Chapter(
+                name=ch.get("name", ""),
+                date=ch.get("date", ""),
+                url=ch.get("url", ""),
+                hidden=ch.get("hidden", "false") == "true",
+                fetched=ch.get("fetched", "false") == "true",
+            )
+            for ch in tree.getroot().findall("chapter")
+        ]
+
+    def save_chapters(self, book_id: str, chapters: list[Chapter]):
+        root = ET.Element("chapters")
+        for ch in chapters:
+            ch_elem = ET.SubElement(root, "chapter", name=ch.name, date=ch.date, url=ch.url)
+            if ch.hidden:
+                ch_elem.set("hidden", "true")
+            if ch.fetched:
+                ch_elem.set("fetched", "true")
+        tree = ET.ElementTree(root)
+        self._save_tree(book_id, tree)
+
+    def set_hidden(self, book_id: str, urls: list[str], hidden: bool = True):
+        tree = self._load_tree(book_id)
+        root = tree.getroot()
+        for ch in root.findall("chapter"):
+            if ch.get("url") in urls:
+                if hidden:
+                    ch.set("hidden", "true")
+                else:
+                    ch.set("hidden", "false")
+        self._save_tree(book_id, tree)
+
+    def clear_chapters(self, book_id: str):
+        self.save_chapters(book_id, [])
+
+    def merge_chapters(self, book_id: str, fetched: list[Chapter]) -> list[Chapter]:
+        existing = self.get_chapters(book_id)
+        existing_urls = {ch.url for ch in existing}
+        merged = list(existing)
+        for ch in fetched:
+            if ch.url not in existing_urls:
+                merged.append(ch)
+        self.save_chapters(book_id, merged)
+        return merged
 
 
 class BooksManager:
@@ -42,8 +123,11 @@ class BooksManager:
             tree = ET.ElementTree(root)
             tree.write(self.filepath, encoding="utf-8", xml_declaration=True)
 
-    def _load_tree(self) -> ET.ElementTree:
-        return ET.parse(self.filepath)
+    def _load_tree(self) -> ET.ElementTree | None:
+        try:
+            return ET.parse(self.filepath)
+        except (ET.ParseError, FileNotFoundError):
+            return None
 
     def _save_tree(self, tree: ET.ElementTree):
         ET.indent(tree, space="  ")
@@ -57,9 +141,11 @@ class BooksManager:
         ET.SubElement(e, "author").text = book.author
         ET.SubElement(e, "chapters_fetched").text = str(book.chapters_fetched)
         ET.SubElement(e, "chapters_found").text = str(book.chapters_found)
+        ET.SubElement(e, "chapters_hidden").text = str(book.chapters_hidden)
         ET.SubElement(e, "tags").text = ", ".join(book.tags)
         ET.SubElement(e, "has_cover").text = str(book.has_cover).lower()
         ET.SubElement(e, "fetch_active").text = str(book.fetch_active).lower()
+        ET.SubElement(e, "complete").text = str(book.complete).lower()
         return e
 
     def _element_to_book(self, e: ET.Element) -> Book:
@@ -70,13 +156,17 @@ class BooksManager:
             author=e.findtext("author", ""),
             chapters_fetched=int(e.findtext("chapters_fetched", "0")),
             chapters_found=int(e.findtext("chapters_found", "0")),
+            chapters_hidden=int(e.findtext("chapters_hidden", "0")),
             tags=[t.strip() for t in e.findtext("tags", "").split(",") if t.strip()],
             has_cover=e.findtext("has_cover", "false") == "true",
             fetch_active=e.findtext("fetch_active", "true") == "true",
+            complete=e.findtext("complete", "false") == "true",
         )
 
     def all_books(self) -> list[Book]:
         tree = self._load_tree()
+        if tree is None:
+            return []
         return [self._element_to_book(e) for e in tree.getroot().findall("book")]
 
     def get_book(self, book_id: str) -> Book | None:
@@ -93,7 +183,21 @@ class BooksManager:
 
     def add_book(self, book: Book):
         tree = self._load_tree()
+        if tree is None:
+            tree = ET.ElementTree(ET.Element("books"))
         tree.getroot().append(self._book_to_element(book))
+        self._save_tree(tree)
+
+    def update_book(self, book: Book):
+        tree = self._load_tree()
+        if tree is None:
+            tree = ET.ElementTree(ET.Element("books"))
+        root = tree.getroot()
+        for e in root.findall("book"):
+            if e.findtext("id") == book.id:
+                root.remove(e)
+                break
+        root.append(self._book_to_element(book))
         self._save_tree(tree)
 
     def save_cover(self, book_id: str, data: bytes):
@@ -179,3 +283,83 @@ def fetch_cover_image(url: str) -> bytes | None:
             return resp.read()
     except Exception:
         return None
+
+
+class _ChapterParser(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.chapters: list[Chapter] = []
+        self._in_row = False
+        self._td_idx = -1
+        self._in_link = False
+        self._buf = ""
+        self._cur_name = ""
+        self._cur_url = ""
+        self._cur_date = ""
+
+    def handle_starttag(self, tag, attrs):
+        ad = dict(attrs)
+        if tag == "tr" and "chapter-row" in (ad.get("class") or ""):
+            self._in_row = True
+            self._td_idx = -1
+            self._buf = ""
+            self._cur_url = ad.get("data-url", "")
+            self._cur_date = ""
+            return
+        if not self._in_row:
+            return
+        if tag == "td":
+            self._td_idx += 1
+        if tag == "a" and self._td_idx == 0:
+            self._in_link = True
+            self._buf = ""
+        if tag == "time" and self._td_idx == 1:
+            ut = ad.get("unixtime")
+            if ut:
+                try:
+                    self._cur_date = datetime.fromtimestamp(int(ut)).strftime("%Y-%m-%d")
+                except (ValueError, OSError):
+                    pass
+            if not self._cur_date:
+                dt = ad.get("datetime", "")
+                if dt:
+                    self._cur_date = dt[:10]
+
+    def handle_endtag(self, tag):
+        if not self._in_row:
+            return
+        if tag == "a" and self._in_link:
+            self._in_link = False
+        if tag == "tr":
+            self._in_row = False
+            name = html.unescape(self._buf.strip())
+            if self._cur_url and name:
+                self.chapters.append(Chapter(
+                    name=name,
+                    date=self._cur_date,
+                    url="https://www.royalroad.com" + self._cur_url,
+                ))
+
+    def handle_data(self, data):
+        if self._in_row and self._in_link:
+            self._buf += data
+
+    def handle_entityref(self, name):
+        if self._in_row and self._in_link:
+            self._buf += f"&{name};"
+
+    def handle_charref(self, name):
+        if self._in_row and self._in_link:
+            self._buf += f"&#{name};"
+
+
+def fetch_chapters(url: str) -> list[Chapter]:
+    try:
+        req = Request(url, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"})
+        with urlopen(req, timeout=10) as resp:
+            html_data = resp.read().decode("utf-8", errors="replace")
+        parser = _ChapterParser()
+        parser.feed(html_data)
+        return parser.chapters
+    except Exception:
+        return []
