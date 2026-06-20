@@ -126,7 +126,7 @@ class BooksManager:
     def _load_tree(self) -> ET.ElementTree | None:
         try:
             return ET.parse(self.filepath)
-        except (ET.ParseError, FileNotFoundError):
+        except Exception:
             return None
 
     def _save_tree(self, tree: ET.ElementTree):
@@ -184,14 +184,14 @@ class BooksManager:
     def add_book(self, book: Book):
         tree = self._load_tree()
         if tree is None:
-            tree = ET.ElementTree(ET.Element("books"))
+            raise RuntimeError(f"Cannot add book: failed to read {self.filepath}")
         tree.getroot().append(self._book_to_element(book))
         self._save_tree(tree)
 
     def update_book(self, book: Book):
         tree = self._load_tree()
         if tree is None:
-            tree = ET.ElementTree(ET.Element("books"))
+            raise RuntimeError(f"Cannot update book: failed to read {self.filepath}")
         root = tree.getroot()
         for e in root.findall("book"):
             if e.findtext("id") == book.id:

@@ -207,7 +207,12 @@ def refresh_book_list():
         books = []
     for item in book_tree.get_children():
         book_tree.delete(item)
-    books = sorted(books, key=lambda b: (b.author.lower(), b.title.lower()))
+    try:
+        books = sorted(books, key=lambda b: (b.author.lower(), b.title.lower()))
+    except Exception as e:
+        with open("debug.log", "a") as f:
+            f.write(f"sort error: {e}\n")
+        books = []
     for book in books:
         chapters = f"{book.chapters_fetched} / {book.chapters_found}"
         if book.chapters_hidden:
@@ -334,7 +339,13 @@ def show_book_detail(book: Book | None):
         book.chapters_fetched = sum(1 for ch in stored if ch.fetched and not ch.hidden)
         book.chapters_found = sum(1 for ch in stored if not ch.hidden)
         book.modified_at = datetime.now(timezone.utc).isoformat()
-        manager.update_book(book)
+        try:
+            manager.update_book(book)
+        except RuntimeError as e:
+            with open("debug.log", "a") as f:
+                f.write(f"do_get_list update_book error: {e}\n")
+            messagebox.showerror("Error", f"Failed to save book data:\n{e}")
+            return
         refresh_chapter_tree()
         if book_tree.exists(book.id):
             bch = f"{book.chapters_fetched} / {book.chapters_found}"
@@ -386,7 +397,13 @@ def show_book_detail(book: Book | None):
         book.chapters_fetched = sum(1 for ch in stored if ch.fetched and not ch.hidden)
         book.chapters_found = sum(1 for ch in stored if not ch.hidden)
         book.modified_at = datetime.now(timezone.utc).isoformat()
-        manager.update_book(book)
+        try:
+            manager.update_book(book)
+        except RuntimeError as e:
+            with open("debug.log", "a") as f:
+                f.write(f"do_hide update_book error: {e}\n")
+            messagebox.showerror("Error", f"Failed to save book data:\n{e}")
+            return
         if book_tree.exists(book.id):
             bch = f"{book.chapters_fetched} / {book.chapters_found}"
             if book.chapters_hidden:
@@ -530,7 +547,13 @@ def delete_all_chapters():
             book.chapters_fetched = 0
             book.chapters_found = 0
             book.chapters_hidden = 0
-            manager.update_book(book)
+            try:
+                manager.update_book(book)
+            except RuntimeError as e:
+                with open("debug.log", "a") as f:
+                    f.write(f"delete_all_chapters update_book error: {e}\n")
+                messagebox.showerror("Error", f"Failed to save book data:\n{e}")
+                return
     refresh_book_list()
     sel = book_tree.selection()
     if sel:
