@@ -1,11 +1,16 @@
 import os
+import re
 import webbrowser
 import configparser
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 from pathlib import Path
 from datetime import datetime, timezone
-from Books import BooksManager, Book, Chapter, fetch_book_info, fetch_cover_image, fetch_chapters, ChaptersManager
+import time
+import difflib
+import winsound
+from Books import BooksManager, Book, Chapter, fetch_book_info, fetch_cover_image, fetch_chapters, ChaptersManager, BOOKS_DIR
+from Epub import fetch_chapter as epub_fetch_chapter, generate_epub, _strip_antipiracy as normalize_html
 
 manager = BooksManager()
 chapters_manager = ChaptersManager()
@@ -32,6 +37,10 @@ def save_settings(config):
 settings = load_settings()
 see_hidden = settings["Window"].get("see_hidden", "true") == "true"
 fetch_delay = int(settings["Window"].get("delay", "4000"))
+cancel_flag = False
+session_fetched_books = set()
+get_list_times = []
+fetch_times = []
 
 
 def open_add_book(*, edit_book: Book | None = None):
@@ -219,10 +228,281 @@ def refresh_book_list():
             chapters += f" ({book.chapters_hidden})"
         active = "\u2714" if book.fetch_active else "\u2718"
         comp = "\u2714" if book.complete else "\u2718"
-        book_tree.insert("", "end", iid=book.id, values=(active, book.author, book.title, chapters, comp))
+        has_unfetched = book.chapters_found > book.chapters_fetched
+        tags = []
+        if book.complete:
+            tags.append("complete")
+        if has_unfetched and not book.complete:
+            tags.append("unfetched")
+        if book.id in session_fetched_books:
+            tags.append("session_fetched")
+        book_tree.insert("", "end", iid=book.id, values=(active, book.author, book.title, chapters, comp),
+                         tags=tuple(tags) if tags else ())
     for item_id in selected:
         if book_tree.exists(item_id):
             book_tree.selection_add(item_id)
+
+
+def _format_eta(seconds: float) -> str:
+    if seconds < 60:
+        return f"{int(seconds)}s"
+    m = int(seconds // 60)
+    s = int(seconds % 60)
+    return f"{m}m {s}s"
+
+
+def _update_book_row(book):
+    if not book_tree.exists(book.id):
+        return
+    bch = f"{book.chapters_fetched} / {book.chapters_found}"
+    if book.chapters_hidden:
+        bch += f" ({book.chapters_hidden})"
+    has_unfetched = book.chapters_found > book.chapters_fetched
+    tags = []
+    if book.complete:
+        tags.append("complete")
+    if has_unfetched and not book.complete:
+        tags.append("unfetched")
+    if book.id in session_fetched_books:
+        tags.append("session_fetched")
+    book_tree.item(book.id, values=(
+        "\u2714" if book.fetch_active else "\u2718",
+        book.author, book.title, bch,
+        "\u2714" if book.complete else "\u2718",
+    ), tags=tuple(tags) if tags else ())
+
+
+def check_and_fetch(btn):
+    global cancel_flag, session_fetched_books, get_list_times, fetch_times
+    btn.configure(state="disabled")
+    cancel_flag = False
+    abort_btn["state"] = "normal"
+    progress_bar.pack(side="left", fill="x", expand=True)
+    eta_label.pack(side="left", padx=(8, 0))
+    try:
+        books = [b for b in manager.all_books() if b.fetch_active]
+        if not books:
+            progress_bar.pack_forget()
+            eta_label.pack_forget()
+            abort_btn["state"] = "disabled"
+            btn.configure(state="normal")
+            return
+        # Phase 1: get list for all books
+        progress_bar["maximum"] = len(books)
+        progress_var.set(0)
+        eta_label.configure(text="")
+        root.update_idletasks()
+        for i, book in enumerate(books):
+            if cancel_flag:
+                break
+            t0 = time.time()
+            stored_before = chapters_manager.get_chapters(book.id)
+            count_before = len(stored_before)
+            chapters = fetch_chapters(book.url)
+            elapsed = time.time() - t0
+            get_list_times.append(elapsed)
+            if chapters:
+                chapters_manager.merge_chapters(book.id, chapters)
+            stored = chapters_manager.get_chapters(book.id)
+            if len(stored) > count_before:
+                book.chapters_hidden = sum(1 for ch in stored if ch.hidden)
+                book.chapters_fetched = sum(1 for ch in stored if ch.fetched and not ch.hidden)
+                book.chapters_found = sum(1 for ch in stored if not ch.hidden)
+                book.modified_at = datetime.now(timezone.utc).isoformat()
+                try:
+                    manager.update_book(book)
+                except RuntimeError as e:
+                    with open("debug.log", "a") as f:
+                        f.write(f"check_and_fetch phase1 update_book error: {e}\n")
+                _update_book_row(book)
+            progress_var.set(i + 1)
+            remaining = len(books) - (i + 1)
+            avg = sum(get_list_times) / len(get_list_times) if get_list_times else 0
+            eta = remaining * (avg + fetch_delay / 1000)
+            eta_label.configure(text=_format_eta(eta))
+            root.update_idletasks()
+            if i < len(books) - 1 and not cancel_flag:
+                root.update()
+                time.sleep(fetch_delay / 1000)
+        if cancel_flag:
+            refresh_book_list()
+            progress_bar.pack_forget()
+            eta_label.pack_forget()
+            abort_btn["state"] = "disabled"
+            btn.configure(state="normal")
+            return
+        # Phase 2: collect and fetch all unfetched chapters
+        all_to_fetch = []
+        book_chapters = {}
+        for book in books:
+            stored = chapters_manager.get_chapters(book.id)
+            book_chapters[book.id] = stored
+            for ch in stored:
+                if not ch.fetched:
+                    all_to_fetch.append((book, ch))
+        if not all_to_fetch:
+            messagebox.showinfo("Done", "All chapters already fetched")
+            progress_bar.pack_forget()
+            eta_label.pack_forget()
+            abort_btn["state"] = "disabled"
+            btn.configure(state="normal")
+            wav = Path(__file__).parent / "success_longer.wav"
+            if wav.exists():
+                winsound.PlaySound(str(wav), winsound.SND_ASYNC)
+            return
+        progress_bar["maximum"] = len(all_to_fetch)
+        progress_var.set(0)
+        eta_label.configure(text="")
+        root.update_idletasks()
+        books_with_fetches = set()
+        for idx, (book, ch) in enumerate(all_to_fetch):
+            if cancel_flag:
+                break
+            t0 = time.time()
+            result = epub_fetch_chapter(ch.url, book.id, ch.url, chapters_manager)
+            elapsed = time.time() - t0
+            fetch_times.append(elapsed)
+            if result is not None:
+                stored = book_chapters[book.id]
+                for si, sc in enumerate(stored):
+                    if sc.url == ch.url:
+                        stored[si].fetched = True
+                        break
+                book.chapters_fetched = sum(1 for c in stored if c.fetched and not c.hidden)
+                book.chapters_found = sum(1 for c in stored if not c.hidden)
+                book.chapters_hidden = sum(1 for c in stored if c.hidden)
+                books_with_fetches.add(book.id)
+                session_fetched_books.add(book.id)
+                _update_book_row(book)
+            progress_var.set(idx + 1)
+            remaining = len(all_to_fetch) - (idx + 1)
+            avg = sum(fetch_times) / len(fetch_times) if fetch_times else 0
+            eta = remaining * (avg + fetch_delay / 1000)
+            eta_label.configure(text=_format_eta(eta))
+            root.update_idletasks()
+            if idx < len(all_to_fetch) - 1 and not cancel_flag:
+                root.update()
+                time.sleep(fetch_delay / 1000)
+        # save and update only books that had fetches
+        for book in books:
+            if book.id not in books_with_fetches:
+                continue
+            stored = book_chapters[book.id]
+            chapters_manager.save_chapters(book.id, stored)
+            generate_epub(book.id, stored, book, chapters_manager)
+            book.chapters_fetched = sum(1 for ch in stored if ch.fetched and not ch.hidden)
+            book.chapters_found = sum(1 for ch in stored if not ch.hidden)
+            book.chapters_hidden = sum(1 for ch in stored if ch.hidden)
+            book.modified_at = datetime.now(timezone.utc).isoformat()
+            try:
+                manager.update_book(book)
+            except RuntimeError as e:
+                with open("debug.log", "a") as f:
+                    f.write(f"check_and_fetch update_book error: {e}\n")
+            session_fetched_books.add(book.id)
+            _update_book_row(book)
+        refresh_book_list()
+    except Exception as e:
+        with open("debug.log", "a") as f:
+            f.write(f"check_and_fetch error: {e}\n")
+    progress_bar.pack_forget()
+    eta_label.pack_forget()
+    abort_btn["state"] = "disabled"
+    btn.configure(state="normal")
+    wav = Path(__file__).parent / "success_longer.wav"
+    if wav.exists():
+        winsound.PlaySound(str(wav), winsound.SND_ASYNC)
+
+
+def show_update_dialog(book_id: str, ch, list_idx: int, old_html: str, new_html: str,
+                       stored: list, chapter_url: str):
+    old_lines = old_html.splitlines(keepends=True)
+    new_lines = new_html.splitlines(keepends=True)
+    diff = list(difflib.ndiff(old_lines, new_lines))
+    has_diff = any(l[0] in ("-", "+") for l in diff)
+    if not has_diff:
+        return
+
+    win = tk.Toplevel(root)
+    win.title(f"Update: {ch.name}")
+    win.transient(root)
+    win.grab_set()
+    win.geometry("800x500")
+    r_x, r_y, r_w, r_h = root.winfo_x(), root.winfo_y(), root.winfo_width(), root.winfo_height()
+    win.geometry(f"+{r_x + (r_w - 800)//2}+{r_y + (r_h - 500)//2}")
+
+    paned = ttk.PanedWindow(win, orient="horizontal")
+    paned.pack(fill="both", expand=True, padx=4, pady=4)
+
+    left_frame = ttk.Frame(paned)
+    right_frame = ttk.Frame(paned)
+    paned.add(left_frame, weight=1)
+    paned.add(right_frame, weight=1)
+
+    ttk.Label(left_frame, text="Current", font=("", 9, "bold")).pack(anchor="w")
+    left_text = tk.Text(left_frame, wrap="none", font=("Courier", 8))
+    left_text.pack(fill="both", expand=True)
+    left_scroll = ttk.Scrollbar(left_frame, orient="vertical", command=left_text.yview)
+    left_scroll.pack(side="right", fill="y")
+    left_text.configure(yscrollcommand=left_scroll.set)
+
+    ttk.Label(right_frame, text="New", font=("", 9, "bold")).pack(anchor="w")
+    right_text = tk.Text(right_frame, wrap="none", font=("Courier", 8))
+    right_text.pack(fill="both", expand=True)
+    right_scroll = ttk.Scrollbar(right_frame, orient="vertical", command=right_text.yview)
+    right_scroll.pack(side="right", fill="y")
+    right_text.configure(yscrollcommand=right_scroll.set)
+
+    def sync_scroll(*args):
+        left_text.yview_moveto(args[0])
+        right_text.yview_moveto(args[0])
+    left_text.configure(yscrollcommand=lambda *a: (right_text.yview_moveto(a[0]), sync_scroll(*a)))
+    right_text.configure(yscrollcommand=lambda *a: (left_text.yview_moveto(a[0]), sync_scroll(*a)))
+
+    result = {"approved": False}
+
+    for line in diff:
+        tag_left = None
+        tag_right = None
+        marker = line[0]
+        content = line[2:]
+        if marker == "-":
+            tag_left = "removed"
+            tag_right = None
+        elif marker == "+":
+            tag_left = None
+            tag_right = "added"
+        else:
+            pass  # unchanged
+        if tag_left:
+            left_text.insert("end", content, tag_left)
+        elif marker != "+":
+            left_text.insert("end", content)
+        if tag_right:
+            right_text.insert("end", content, tag_right)
+        elif marker != "-":
+            right_text.insert("end", content)
+
+    left_text.tag_config("removed", background="#fdd")
+    right_text.tag_config("added", background="#dfd")
+    left_text.configure(state="disabled")
+    right_text.configure(state="disabled")
+
+    btn_frame = ttk.Frame(win)
+    btn_frame.pack(pady=4)
+    def approve():
+        result["approved"] = True
+        win.destroy()
+    def decline():
+        win.destroy()
+    ttk.Button(btn_frame, text="Approve", command=approve).pack(side="left", padx=4)
+    ttk.Button(btn_frame, text="Decline", command=decline).pack(side="left", padx=4)
+
+    root.wait_window(win)
+
+    if result["approved"]:
+        chapters_manager.save_chapter_html(book_id, chapter_url, new_html)
+        stored[list_idx].fetched = True
 
 
 def show_book_detail(book: Book | None):
@@ -270,9 +550,14 @@ def show_book_detail(book: Book | None):
 
     wrap_labels = []
 
-    title_lbl = ttk.Label(info_frame, text=book.title, font=("", 11, "bold"))
-    title_lbl.pack(anchor="w")
+    title_frame = ttk.Frame(info_frame)
+    title_frame.pack(anchor="w")
+    title_lbl = ttk.Label(title_frame, text=book.title, font=("", 11, "bold"))
+    title_lbl.pack(side="left")
     wrap_labels.append(title_lbl)
+    link_lbl = tk.Label(title_frame, text="\U0001f517", fg="blue", cursor="hand2", font=("", 11))
+    link_lbl.pack(side="left", padx=(4, 0))
+    link_lbl.bind("<Button-1>", lambda e, u=book.url: webbrowser.open(u))
 
     author_lbl = ttk.Label(info_frame, text=f"by {book.author}")
     author_lbl.pack(anchor="w", pady=(0, 4))
@@ -293,10 +578,6 @@ def show_book_detail(book: Book | None):
             tag_text.tag_add(f"t{i}", start_idx, end_idx)
             tag_text.tag_config(f"t{i}", background=color, font=("", 9))
         tag_text.configure(state="disabled")
-
-    url_lbl = ttk.Label(info_frame, text=f"URL: {book.url}")
-    url_lbl.pack(anchor="w", pady=(0, 4))
-    wrap_labels.append(url_lbl)
 
     hidden_info = f" ({book.chapters_hidden} hidden)" if book.chapters_hidden else ""
     chapters_lbl = ttk.Label(info_frame, text=f"Chapters: {book.chapters_fetched} / {book.chapters_found}{hidden_info}")
@@ -365,7 +646,7 @@ def show_book_detail(book: Book | None):
             if not see_hidden and ch.hidden:
                 continue
             tags = ("hidden",) if ch.hidden else ()
-            chapter_tree.insert("", "end", iid=ch.url, values=(i + 1, ch.name, ch.date), tags=tags)
+            chapter_tree.insert("", "end", iid=ch.url, values=(ch.name, ch.date), tags=tags)
 
     def do_hide():
         chapter_sel = chapter_tree.selection()
@@ -393,6 +674,7 @@ def show_book_detail(book: Book | None):
                 else:
                     chapter_tree.item(url, tags=())
         stored = chapters_manager.get_chapters(book.id)
+        generate_epub(book.id, stored, book, chapters_manager)
         book.chapters_hidden = sum(1 for ch in stored if ch.hidden)
         book.chapters_fetched = sum(1 for ch in stored if ch.fetched and not ch.hidden)
         book.chapters_found = sum(1 for ch in stored if not ch.hidden)
@@ -417,9 +699,91 @@ def show_book_detail(book: Book | None):
             if see_hidden and chapter_tree.exists(url):
                 chapter_tree.selection_add(url)
 
-    ttk.Button(btn_frame, text="Get list", command=do_get_list).pack(side="left", padx=2)
-    ttk.Button(btn_frame, text="Fetch").pack(side="left", padx=2)
-    ttk.Button(btn_frame, text="Update selected").pack(side="left", padx=2)
+    def do_fetch_all():
+        stored = chapters_manager.get_chapters(book.id)
+        to_fetch = [(i, ch) for i, ch in enumerate(stored) if not ch.fetched]
+        if not to_fetch:
+            messagebox.showinfo("Done", "All chapters already fetched")
+            return
+        global cancel_flag
+        cancel_flag = False
+        progress_bar["maximum"] = len(to_fetch)
+        progress_var.set(0)
+        progress_bar.pack(side="left", fill="x", expand=True)
+        abort_btn["state"] = "normal"
+        for idx, (list_idx, ch) in enumerate(to_fetch):
+            if cancel_flag:
+                break
+            result = epub_fetch_chapter(ch.url, book.id, ch.url, chapters_manager)
+            if result is not None:
+                stored[list_idx].fetched = True
+            progress_var.set(idx + 1)
+            root.update_idletasks()
+            if idx < len(to_fetch) - 1 and not cancel_flag:
+                root.update()
+                time.sleep(fetch_delay / 1000)
+        chapters_manager.save_chapters(book.id, stored)
+        ep_path = generate_epub(book.id, stored, book, chapters_manager)
+        book.chapters_fetched = sum(1 for ch in stored if ch.fetched and not ch.hidden)
+        book.chapters_found = sum(1 for ch in stored if not ch.hidden)
+        book.chapters_hidden = sum(1 for ch in stored if ch.hidden)
+        book.modified_at = datetime.now(timezone.utc).isoformat()
+        try:
+            manager.update_book(book)
+        except RuntimeError as e:
+            with open("debug.log", "a") as f:
+                f.write(f"do_fetch_all update_book error: {e}\n")
+        progress_bar.pack_forget()
+        abort_btn["state"] = "disabled"
+        refresh_chapter_tree()
+        if book_tree.exists(book.id):
+            bch = f"{book.chapters_fetched} / {book.chapters_found}"
+            if book.chapters_hidden:
+                bch += f" ({book.chapters_hidden})"
+            book_tree.item(book.id, values=(
+                "\u2714" if book.fetch_active else "\u2718",
+                book.author, book.title, bch,
+                "\u2714" if book.complete else "\u2718",
+            ))
+
+    def do_update_selected():
+        selected_urls = chapter_tree.selection()
+        if not selected_urls:
+            return
+        stored = chapters_manager.get_chapters(book.id)
+        for url in selected_urls:
+            matches = [(i, ch) for i, ch in enumerate(stored) if ch.url == url]
+            if not matches:
+                continue
+            list_idx, ch = matches[0]
+            new_html = epub_fetch_chapter(ch.url, book.id, ch.url, chapters_manager)
+            if new_html is None:
+                continue
+            old_html = chapters_manager.load_chapter_html(book.id, ch.url)
+            if normalize_html(old_html or "") == new_html:
+                continue
+            ch.fetched = True
+            show_update_dialog(book.id, ch, list_idx, old_html or "", new_html, stored, ch.url)
+        ep_path = generate_epub(book.id, stored, book, chapters_manager)
+        book.chapters_fetched = sum(1 for ch in stored if ch.fetched and not ch.hidden)
+        book.chapters_found = sum(1 for ch in stored if not ch.hidden)
+        book.chapters_hidden = sum(1 for ch in stored if ch.hidden)
+        book.modified_at = datetime.now(timezone.utc).isoformat()
+        try:
+            manager.update_book(book)
+        except RuntimeError as e:
+            with open("debug.log", "a") as f:
+                f.write(f"do_update_selected update_book error: {e}\n")
+        refresh_chapter_tree()
+        if book_tree.exists(book.id):
+            bch = f"{book.chapters_fetched} / {book.chapters_found}"
+            if book.chapters_hidden:
+                bch += f" ({book.chapters_hidden})"
+            book_tree.item(book.id, values=(
+                "\u2714" if book.fetch_active else "\u2718",
+                book.author, book.title, bch,
+                "\u2714" if book.complete else "\u2718",
+            ))
 
     def do_move_up():
         selected = chapter_tree.selection()
@@ -433,6 +797,8 @@ def show_book_detail(book: Book | None):
                 urls[i], urls[i - 1] = urls[i - 1], urls[i]
         url_to_ch = {ch.url: ch for ch in chapters}
         chapters_manager.save_chapters(book.id, [url_to_ch[u] for u in urls])
+        chapters = chapters_manager.get_chapters(book.id)
+        generate_epub(book.id, chapters, book, chapters_manager)
         refresh_chapter_tree()
         for url in selected:
             try:
@@ -452,6 +818,8 @@ def show_book_detail(book: Book | None):
                 urls[i], urls[i + 1] = urls[i + 1], urls[i]
         url_to_ch = {ch.url: ch for ch in chapters}
         chapters_manager.save_chapters(book.id, [url_to_ch[u] for u in urls])
+        chapters = chapters_manager.get_chapters(book.id)
+        generate_epub(book.id, chapters, book, chapters_manager)
         refresh_chapter_tree()
         for url in selected:
             try:
@@ -459,19 +827,75 @@ def show_book_detail(book: Book | None):
             except Exception:
                 pass
 
+    def do_open_epub():
+        safe_author = re.sub(r'[\\/:*?"<>|]', "_", book.author)
+        safe_title = re.sub(r'[\\/:*?"<>|]', "_", book.title)
+        epub_path = BOOKS_DIR / book.id / f"{safe_author} - {safe_title}.epub"
+        if epub_path.exists():
+            os.startfile(epub_path)
+
+    ttk.Button(btn_frame, text="Open Epub", command=do_open_epub).pack(side="left", padx=2)
+    ttk.Button(btn_frame, text="Get list", command=do_get_list).pack(side="left", padx=2)
+    ttk.Button(btn_frame, text="Fetch", command=do_fetch_all).pack(side="left", padx=2)
+    ttk.Button(btn_frame, text="Update selected", command=do_update_selected).pack(side="left", padx=2)
     ttk.Button(btn_frame, text="\u2191", command=do_move_up, width=3).pack(side="left", padx=1)
     ttk.Button(btn_frame, text="\u2193", command=do_move_down, width=3).pack(side="left", padx=1)
     ttk.Button(btn_frame, text="Hide", command=do_hide).pack(side="left", padx=2)
 
-    chapter_tree = ttk.Treeview(detail_inner, columns=("num", "title", "date"), show="headings", height=8)
-    chapter_tree.heading("num", text="#")
+    chapter_tree = ttk.Treeview(detail_inner, columns=("title", "date"), show="headings", height=8)
     chapter_tree.heading("title", text="Title")
     chapter_tree.heading("date", text="Date Posted")
-    chapter_tree.column("num", width=40)
     chapter_tree.column("title", width=250)
-    chapter_tree.column("date", width=120)
+    chapter_tree.column("date", width=100, stretch=False)
     chapter_tree.tag_configure("hidden", background="#e0e0e0")
     chapter_tree.grid(row=3, column=0, columnspan=2, sticky="nsew", pady=(4, 0))
+
+    def do_chapter_context_menu(event):
+        item = chapter_tree.identify_row(event.y)
+        if not item:
+            return
+        chapter_tree.selection_set(item)
+        menu = tk.Menu(root, tearoff=0)
+        menu.add_command(label="\u2191", command=do_move_up)
+        menu.add_command(label="\u2193", command=do_move_down)
+        menu.add_separator()
+        menu.add_command(label="Toggle hide", command=do_hide)
+        menu.add_command(label="Update", command=do_update_selected)
+        menu.add_command(label="Rename", command=do_rename_chapter)
+        menu.post(event.x_root, event.y_root)
+
+    def do_rename_chapter():
+        selected = chapter_tree.selection()
+        if not selected:
+            return
+        url = selected[0]
+        stored = chapters_manager.get_chapters(book.id)
+        for ch in stored:
+            if ch.url == url:
+                win = tk.Toplevel(root)
+                win.title("Rename Chapter")
+                win.transient(root)
+                win.grab_set()
+                r_x, r_w, r_h = root.winfo_x(), root.winfo_width(), root.winfo_height()
+                win.geometry(f"+{r_x + (r_w - 300)//2}+{root.winfo_y() + (r_h - 100)//2}")
+                ttk.Label(win, text="New name:").pack(pady=(10, 0))
+                var = tk.StringVar(value=ch.name)
+                entry = ttk.Entry(win, textvariable=var, width=50)
+                entry.pack(pady=4, padx=10)
+                entry.select_range(0, "end")
+                entry.focus()
+                def save():
+                    name = var.get().strip()
+                    if name:
+                        ch.name = name
+                        chapters_manager.save_chapters(book.id, stored)
+                        refresh_chapter_tree()
+                    win.destroy()
+                ttk.Button(win, text="OK", command=save).pack(pady=4)
+                win.bind("<Return>", lambda e: save())
+                break
+
+    chapter_tree.bind("<Button-3>", do_chapter_context_menu)
 
     refresh_chapter_tree()
 
@@ -496,8 +920,154 @@ def open_edit_book():
         open_add_book(edit_book=book)
 
 
+def delete_books():
+    selected = book_tree.selection()
+    if not selected:
+        messagebox.showinfo("No Selection", "Select at least one book first.")
+        return
+    count = len(selected)
+    if not messagebox.askyesno("Confirm", f"Delete {count} book{'s' if count > 1 else ''} permanently?"):
+        return
+    for book_id in selected:
+        chapters_manager.clear_chapters(book_id)
+        manager.remove_book(book_id)
+    refresh_book_list()
+    sel = book_tree.selection()
+    if sel:
+        b = manager.get_book(sel[0])
+        show_book_detail(b)
+    else:
+        show_book_detail(None)
+
+
+def do_book_context_menu(event):
+    item = book_tree.identify_row(event.y)
+    if not item:
+        return
+    book_tree.selection_set(item)
+    menu = tk.Menu(root, tearoff=0)
+    book_id = item
+    book = manager.get_book(book_id)
+    if not book:
+        return
+    menu.add_command(label="Check and fetch", command=lambda: check_and_fetch_single(book_id))
+    menu.add_command(label="Edit", command=open_edit_book)
+    menu.add_command(label="Toggle complete", command=lambda: toggle_book_flag(book_id, "complete"))
+    menu.add_command(label="Toggle fetch active", command=lambda: toggle_book_flag(book_id, "fetch_active"))
+    menu.post(event.x_root, event.y_root)
+
+
+def check_and_fetch_single(book_id):
+    global cancel_flag, get_list_times, fetch_times
+    book = manager.get_book(book_id)
+    if not book or not book.fetch_active:
+        return
+    chk_btn = check_fetch_btn
+    chk_btn.configure(state="disabled")
+    cancel_flag = False
+    abort_btn["state"] = "normal"
+    progress_bar.pack(side="left", fill="x", expand=True)
+    eta_label.pack(side="left", padx=(8, 0))
+    try:
+        # get list
+        stored_before = chapters_manager.get_chapters(book.id)
+        count_before = len(stored_before)
+        t0 = time.time()
+        chapters = fetch_chapters(book.url)
+        elapsed = time.time() - t0
+        get_list_times.append(elapsed)
+        if chapters:
+            chapters_manager.merge_chapters(book.id, chapters)
+        stored = chapters_manager.get_chapters(book.id)
+        if len(stored) > count_before:
+            book.chapters_hidden = sum(1 for ch in stored if ch.hidden)
+            book.chapters_fetched = sum(1 for ch in stored if ch.fetched and not ch.hidden)
+            book.chapters_found = sum(1 for ch in stored if not ch.hidden)
+            book.modified_at = datetime.now(timezone.utc).isoformat()
+            try:
+                manager.update_book(book)
+            except RuntimeError as e:
+                with open("debug.log", "a") as f:
+                    f.write(f"check_and_fetch_single update_book error: {e}\n")
+            _update_book_row(book)
+        # fetch unfetched
+        to_fetch = [(i, ch) for i, ch in enumerate(stored) if not ch.fetched]
+        if to_fetch:
+            progress_bar["maximum"] = len(to_fetch)
+            progress_var.set(0)
+            eta_label.configure(text="")
+            root.update_idletasks()
+            for idx, (list_idx, ch) in enumerate(to_fetch):
+                if cancel_flag:
+                    break
+                t0 = time.time()
+                result = epub_fetch_chapter(ch.url, book.id, ch.url, chapters_manager)
+                elapsed = time.time() - t0
+                fetch_times.append(elapsed)
+                if result is not None:
+                    stored[list_idx].fetched = True
+                    book.chapters_fetched = sum(1 for c in stored if c.fetched and not c.hidden)
+                    book.chapters_found = sum(1 for c in stored if not c.hidden)
+                    book.chapters_hidden = sum(1 for c in stored if c.hidden)
+                    session_fetched_books.add(book.id)
+                    _update_book_row(book)
+                progress_var.set(idx + 1)
+                remaining = len(to_fetch) - (idx + 1)
+                avg = sum(fetch_times) / len(fetch_times) if fetch_times else 0
+                eta = remaining * (avg + fetch_delay / 1000)
+                eta_label.configure(text=_format_eta(eta))
+                root.update_idletasks()
+                if idx < len(to_fetch) - 1 and not cancel_flag:
+                    root.update()
+                    time.sleep(fetch_delay / 1000)
+            chapters_manager.save_chapters(book.id, stored)
+            generate_epub(book.id, stored, book, chapters_manager)
+            book.modified_at = datetime.now(timezone.utc).isoformat()
+            try:
+                manager.update_book(book)
+            except RuntimeError as e:
+                with open("debug.log", "a") as f:
+                    f.write(f"check_and_fetch_single save error: {e}\n")
+            _update_book_row(book)
+    except Exception as e:
+        with open("debug.log", "a") as f:
+            f.write(f"check_and_fetch_single error: {e}\n")
+    progress_bar.pack_forget()
+    eta_label.pack_forget()
+    abort_btn["state"] = "disabled"
+    chk_btn.configure(state="normal")
+    wav = Path(__file__).parent / "success_longer.wav"
+    if wav.exists():
+        winsound.PlaySound(str(wav), winsound.SND_ASYNC)
+
+
+def toggle_book_flag(book_id, flag):
+    book = manager.get_book(book_id)
+    if not book:
+        return
+    if flag == "complete":
+        book.complete = not book.complete
+    elif flag == "fetch_active":
+        book.fetch_active = not book.fetch_active
+    book.modified_at = datetime.now(timezone.utc).isoformat()
+    try:
+        manager.update_book(book)
+    except RuntimeError as e:
+        with open("debug.log", "a") as f:
+            f.write(f"toggle_book_flag update_book error: {e}\n")
+        return
+    _update_book_row(book)
+    sel = book_tree.selection()
+    if sel and sel[0] == book.id:
+        show_book_detail(book)
+
+
 root = tk.Tk()
 root.title("RoyalRips")
+try:
+    root.iconbitmap("icon.ico")
+except Exception:
+    pass
 
 win_width = int(settings["Window"].get("width", 900))
 win_height = int(settings["Window"].get("height", 600))
@@ -527,6 +1097,8 @@ root.config(menu=menubar)
 books_menu = tk.Menu(menubar, tearoff=0)
 books_menu.add_command(label="Add Book", command=open_add_book)
 books_menu.add_command(label="Edit Book", command=open_edit_book)
+books_menu.add_separator()
+books_menu.add_command(label="Delete Book(s)", command=delete_books)
 menubar.add_cascade(label="Books", menu=books_menu)
 
 chapters_menu = tk.Menu(menubar, tearoff=0)
@@ -629,6 +1201,27 @@ paned.pack(fill="both", expand=True, padx=4, pady=4)
 book_frame = ttk.Frame(paned)
 paned.add(book_frame, weight=1)
 
+progress_var = tk.IntVar(value=0)
+progress_frame = ttk.Frame(book_frame)
+progress_frame.pack(fill="x", pady=(0, 2))
+progress_bar = ttk.Progressbar(progress_frame, variable=progress_var, maximum=100)
+progress_bar.pack(side="left", fill="x", expand=True)
+progress_bar.pack_forget()
+eta_label = ttk.Label(progress_frame, text="")
+eta_label.pack(side="left", padx=(8, 0))
+eta_label.pack_forget()
+
+def do_abort():
+    global cancel_flag
+    cancel_flag = True
+    abort_btn["state"] = "disabled"
+
+abort_btn = ttk.Button(progress_frame, text="Abort", command=do_abort, state="disabled")
+abort_btn.pack(side="right", padx=(4, 0))
+
+check_fetch_btn = ttk.Button(book_frame, text="Check and fetch", command=lambda: check_and_fetch(check_fetch_btn))
+check_fetch_btn.pack(fill="x", pady=(0, 2))
+
 book_tree = ttk.Treeview(book_frame, columns=("active", "author", "title", "chapters", "complete"), show="headings")
 book_tree.heading("active", text="\u2714")
 book_tree.heading("author", text="Author")
@@ -640,8 +1233,12 @@ book_tree.column("author", width=120)
 book_tree.column("title", width=200)
 book_tree.column("chapters", width=65, stretch=False)
 book_tree.column("complete", width=28, minwidth=28, stretch=False, anchor="center")
+book_tree.tag_configure("complete", foreground="green")
+book_tree.tag_configure("unfetched", foreground="red")
+book_tree.tag_configure("session_fetched", background="#ffff99")
 book_tree.pack(fill="both", expand=True)
 book_tree.bind("<<TreeviewSelect>>", on_book_select)
+book_tree.bind("<Button-3>", do_book_context_menu)
 
 detail_frame = ttk.Frame(paned)
 paned.add(detail_frame, weight=1)

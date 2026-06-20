@@ -100,6 +100,35 @@ class ChaptersManager:
     def clear_chapters(self, book_id: str):
         self.save_chapters(book_id, [])
 
+    def chapter_html_dir(self, book_id: str) -> Path:
+        return BOOKS_DIR / book_id / "chapters"
+
+    def _url_to_filename(self, url: str) -> str:
+        safe = url.replace("https://", "").replace("/", "_").replace("?", "_").replace("&", "_")
+        return safe + ".html"
+
+    def chapter_html_path(self, book_id: str, chapter_url: str) -> Path:
+        return self.chapter_html_dir(book_id) / self._url_to_filename(chapter_url)
+
+    def save_chapter_html(self, book_id: str, chapter_url: str, html: str):
+        path = self.chapter_html_path(book_id, chapter_url)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(html, encoding="utf-8")
+
+    def load_chapter_html(self, book_id: str, chapter_url: str) -> str | None:
+        path = self.chapter_html_path(book_id, chapter_url)
+        return path.read_text(encoding="utf-8") if path.exists() else None
+
+    def image_dir(self, book_id: str) -> Path:
+        return BOOKS_DIR / book_id / "images"
+
+    def save_image(self, book_id: str, filename: str, data: bytes) -> Path:
+        d = self.image_dir(book_id)
+        d.mkdir(parents=True, exist_ok=True)
+        dest = d / filename
+        dest.write_bytes(data)
+        return dest
+
     def merge_chapters(self, book_id: str, fetched: list[Chapter]) -> list[Chapter]:
         existing = self.get_chapters(book_id)
         existing_urls = {ch.url for ch in existing}
@@ -198,6 +227,17 @@ class BooksManager:
                 root.remove(e)
                 break
         root.append(self._book_to_element(book))
+        self._save_tree(tree)
+
+    def remove_book(self, book_id: str):
+        tree = self._load_tree()
+        if tree is None:
+            return
+        root = tree.getroot()
+        for e in root.findall("book"):
+            if e.findtext("id") == book_id:
+                root.remove(e)
+                break
         self._save_tree(tree)
 
     def save_cover(self, book_id: str, data: bytes):
