@@ -51,6 +51,62 @@ SYM_UNFETCHED = "\u274c"
 SYM_FETCHED = "\u2714"
 SYM_HIDDEN = "\u2298"
 
+STATUS_ICON_HEIGHT = 12
+_STATUS_IMAGES = None
+
+def _get_status_images():
+    global _STATUS_IMAGES
+    if _STATUS_IMAGES is not None:
+        return _STATUS_IMAGES
+    from PIL import Image
+    base = Path(__file__).parent
+    names = ["Complete", "Active", "Incomplete", "Fetched", "Hidden"]
+    imgs = {}
+    for name in names:
+        p = base / f"Image_{name}.png"
+        if p.exists():
+            img = Image.open(p)
+            w = int(round(img.width * STATUS_ICON_HEIGHT / img.height))
+            imgs[name] = img.resize((w, STATUS_ICON_HEIGHT), Image.LANCZOS)
+        else:
+            imgs[name] = Image.new("RGBA", (STATUS_ICON_HEIGHT, STATUS_ICON_HEIGHT), (128, 128, 128, 255))
+    _STATUS_IMAGES = imgs
+    return imgs
+
+def _stitch_status(book):
+    imgs = _get_status_images()
+    parts = []
+    if book.complete:
+        parts.append(imgs["Complete"])
+    if book.fetch_active:
+        parts.append(imgs["Active"])
+    if book.chapters_found > book.chapters_fetched:
+        parts.append(imgs["Incomplete"])
+    elif book.chapters_found > 0 and book.chapters_fetched == book.chapters_found:
+        parts.append(imgs["Fetched"])
+    if not parts:
+        return None
+    w = sum(img.width for img in parts)
+    h = max(img.height for img in parts)
+    dst = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    x = 0
+    for img in parts:
+        dst.paste(img, (x, 0), img)
+        x += img.width
+    return dst
+
+
+def _stitch_chapter_status(chapter):
+    imgs = _get_status_images()
+    if chapter.hidden:
+        key = "Hidden"
+    elif chapter.fetched:
+        key = "Fetched"
+    else:
+        key = "Incomplete"
+    return imgs[key].copy()
+    return dst
+
 
 def open_add_book(*, edit_book: Book | None = None):
     is_edit = edit_book is not None
@@ -225,6 +281,10 @@ def refresh_book_list():
         books = []
     for item in book_tree.get_children():
         book_tree.delete(item)
+    if not hasattr(book_tree, '_status_photos'):
+        book_tree._status_photos = {}
+    else:
+        book_tree._status_photos.clear()
     try:
         books = sorted(books, key=lambda b: (b.author.lower(), b.title.lower()))
     except Exception as e:
@@ -235,20 +295,20 @@ def refresh_book_list():
         chapters = f"{book.chapters_fetched} / {book.chapters_found}"
         if book.chapters_hidden:
             chapters += f" ({book.chapters_hidden})"
-        status_parts = []
-        if book.complete:
-            status_parts.append(SYM_COMPLETE)
-        if book.fetch_active:
-            status_parts.append(SYM_ACTIVE)
-        if book.chapters_found > book.chapters_fetched:
-            status_parts.append(SYM_UNFETCHED)
         tags = []
         if book.id in session_fetched_books:
             tags.append("session_fetched")
-        book_tree.insert("", "end", iid=book.id, values=(
-            "".join(status_parts) if status_parts else "",
-            book.author, book.title, chapters,
-        ), tags=tuple(tags) if tags else ())
+        stitched = _stitch_status(book)
+        if stitched:
+            photo = ImageTk.PhotoImage(stitched)
+            book_tree._status_photos[book.id] = photo
+            img_kw = {"image": photo}
+        else:
+            img_kw = {}
+        book_tree.insert("", "end", iid=book.id,
+                         values=(book.author, book.title, chapters),
+                         tags=tuple(tags) if tags else (),
+                         **img_kw)
     for item_id in selected:
         if book_tree.exists(item_id):
             book_tree.selection_add(item_id)
@@ -268,20 +328,21 @@ def _update_book_row(book):
     bch = f"{book.chapters_fetched} / {book.chapters_found}"
     if book.chapters_hidden:
         bch += f" ({book.chapters_hidden})"
-    status_parts = []
-    if book.complete:
-        status_parts.append(SYM_COMPLETE)
-    if book.fetch_active:
-        status_parts.append(SYM_ACTIVE)
-    if book.chapters_found > book.chapters_fetched:
-        status_parts.append(SYM_UNFETCHED)
     tags = []
     if book.id in session_fetched_books:
         tags.append("session_fetched")
-    book_tree.item(book.id, values=(
-        "".join(status_parts) if status_parts else "",
-        book.author, book.title, bch,
-    ), tags=tuple(tags) if tags else ())
+    if not hasattr(book_tree, '_status_photos'):
+        book_tree._status_photos = {}
+    kw = {"values": (book.author, book.title, bch), "tags": tuple(tags) if tags else ()}
+    stitched = _stitch_status(book)
+    if stitched:
+        photo = ImageTk.PhotoImage(stitched)
+        book_tree._status_photos[book.id] = photo
+        kw["image"] = photo
+    else:
+        book_tree._status_photos.pop(book.id, None)
+        kw["image"] = ""
+    book_tree.item(book.id, **kw)
 
 
 def check_and_fetch(btn):
@@ -649,20 +710,21 @@ def show_book_detail(book: Book | None):
     def refresh_chapter_tree():
         for item in chapter_tree.get_children():
             chapter_tree.delete(item)
+        chapter_tree._status_photos.clear()
         stored = chapters_manager.get_chapters(book.id)
         for i, ch in enumerate(stored):
             if not see_hidden and ch.hidden:
                 continue
             if ch.hidden:
-                status = SYM_HIDDEN
                 tags = ("hidden",)
             elif ch.fetched:
-                status = SYM_FETCHED
                 tags = ("fetched",)
             else:
-                status = SYM_UNFETCHED
                 tags = ("unfetched",)
-            chapter_tree.insert("", "end", iid=ch.url, values=(status, ch.name, ch.date), tags=tags)
+            stitched = _stitch_chapter_status(ch)
+            photo = ImageTk.PhotoImage(stitched)
+            chapter_tree._status_photos[ch.url] = photo
+            chapter_tree.insert("", "end", iid=ch.url, image=photo, values=(ch.name, ch.date), tags=tags)
 
     def do_hide():
         chapter_sel = chapter_tree.selection()
@@ -681,14 +743,16 @@ def show_book_detail(book: Book | None):
         if unhide_urls:
             chapters_manager.set_hidden(book.id, unhide_urls, hidden=False)
         for url, new_hidden in hide_map.items():
-            if chapter_tree.exists(url):
-                if new_hidden:
-                    if see_hidden:
-                        chapter_tree.item(url, tags=("hidden",))
-                    else:
-                        chapter_tree.delete(url)
-                else:
-                    chapter_tree.item(url, tags=())
+            if url in url_to_ch:
+                url_to_ch[url].hidden = new_hidden
+            if not chapter_tree.exists(url):
+                continue
+            if new_hidden and not see_hidden:
+                chapter_tree.delete(url)
+                continue
+            stitched = _stitch_chapter_status(url_to_ch[url])
+            chapter_tree._status_photos[url] = ImageTk.PhotoImage(stitched)
+            chapter_tree.item(url, image=chapter_tree._status_photos[url], tags=("hidden",) if new_hidden else ())
         stored = chapters_manager.get_chapters(book.id)
         generate_epub(book.id, stored, book, chapters_manager)
         book.chapters_hidden = sum(1 for ch in stored if ch.hidden)
@@ -835,18 +899,20 @@ def show_book_detail(book: Book | None):
     ttk.Button(btn_frame, text="Hide", command=do_hide).pack(side="left", padx=2)
 
     chapter_tree_box = ttk.Frame(detail_inner)
-    chapter_tree = ttk.Treeview(chapter_tree_box, columns=("status", "title", "date"), show="headings", height=8)
+    chapter_tree = ttk.Treeview(chapter_tree_box, columns=("title", "date"), show="tree headings", height=8)
     chapter_tree_sb = ttk.Scrollbar(chapter_tree_box, orient="vertical", command=chapter_tree.yview)
     chapter_tree.configure(yscrollcommand=chapter_tree_sb.set)
     chapter_tree_sb.pack(side="right", fill="y")
     chapter_tree.pack(side="left", fill="both", expand=True)
     chapter_tree_box.grid(row=3, column=0, columnspan=2, sticky="nsew", pady=(4, 0))
-    chapter_tree.heading("status", text="")
+    chapter_tree.heading("#0", text="")
     chapter_tree.heading("title", text="Title")
     chapter_tree.heading("date", text="Date Posted")
-    chapter_tree.column("status", width=55, minwidth=55, stretch=False, anchor="center")
+    chapter_tree.column("#0", width=55, minwidth=55, stretch=False, anchor="center")
     chapter_tree.column("title", width=250)
     chapter_tree.column("date", width=100, stretch=False)
+    if not hasattr(chapter_tree, '_status_photos'):
+        chapter_tree._status_photos = {}
     chapter_tree.tag_configure("hidden", background="#e0e0e0")
 
     def do_chapter_context_menu(event):
@@ -867,7 +933,36 @@ def show_book_detail(book: Book | None):
         menu.add_command(label="Rename", command=do_rename_chapter)
         menu.add_command(label="View", command=do_view_chapter)
         menu.add_command(label="Edit", command=do_edit_chapter)
+        menu.add_separator()
+        menu.add_command(label="Delete chapter(s)", command=do_delete_chapters)
         menu.post(event.x_root, event.y_root)
+
+    def do_delete_chapters():
+        selected = chapter_tree.selection()
+        if not selected:
+            return
+        count = len(selected)
+        if not messagebox.askyesno("Confirm", f"Delete {count} chapter{'s' if count > 1 else ''} permanently?", parent=root):
+            return
+        stored = chapters_manager.get_chapters(book.id)
+        remaining = [ch for ch in stored if ch.url not in selected]
+        for url in selected:
+            p = chapters_manager.chapter_html_path(book.id, url)
+            if p.exists():
+                p.unlink()
+        chapters_manager.save_chapters(book.id, remaining)
+        generate_epub(book.id, remaining, book, chapters_manager)
+        book.chapters_fetched = sum(1 for c in remaining if c.fetched and not c.hidden)
+        book.chapters_found = sum(1 for c in remaining if not c.hidden)
+        book.chapters_hidden = sum(1 for c in remaining if c.hidden)
+        book.modified_at = datetime.now(timezone.utc).isoformat()
+        try:
+            manager.update_book(book)
+        except RuntimeError as e:
+            with open("debug.log", "a") as f:
+                f.write(f"do_delete_chapters update_book error: {e}\n")
+        refresh_chapter_tree()
+        _update_book_row(book)
 
     def do_rename_chapter():
         selected = chapter_tree.selection()
@@ -964,6 +1059,7 @@ def show_book_detail(book: Book | None):
     menu_chapter_tree = chapter_tree
     chapter_tree.do_rename = do_rename_chapter
     chapter_tree.do_edit = do_edit_chapter
+    chapter_tree.do_delete_chapters = do_delete_chapters
 
     refresh_chapter_tree()
 
@@ -1038,7 +1134,7 @@ def do_book_context_menu(event):
 def check_and_fetch_single(book_id):
     global cancel_flag, get_list_times, fetch_times
     book = manager.get_book(book_id)
-    if not book or not book.fetch_active:
+    if not book:
         return
     chk_btn = check_fetch_btn
     chk_btn.configure(state="disabled")
@@ -1217,6 +1313,7 @@ chapters_menu = tk.Menu(menubar, tearoff=0)
 chapters_menu.add_command(label="Rename", command=lambda: (menu_chapter_tree.do_rename() if menu_chapter_tree and hasattr(menu_chapter_tree, 'do_rename') else None))
 chapters_menu.add_command(label="Edit", command=lambda: (menu_chapter_tree.do_edit() if menu_chapter_tree and hasattr(menu_chapter_tree, 'do_edit') else None))
 chapters_menu.add_separator()
+chapters_menu.add_command(label="Delete chapter(s)", command=lambda: (menu_chapter_tree.do_delete_chapters() if menu_chapter_tree and hasattr(menu_chapter_tree, 'do_delete_chapters') else None))
 chapters_menu.add_command(label="Delete all chapters", command=delete_all_chapters)
 menubar.add_cascade(label="Chapters", menu=chapters_menu)
 
@@ -1307,17 +1404,17 @@ check_fetch_btn = ttk.Button(book_frame, text="Check and fetch", command=lambda:
 check_fetch_btn.pack(fill="x", pady=(0, 2))
 
 book_tree_box = ttk.Frame(book_frame)
-book_tree = ttk.Treeview(book_tree_box, columns=("status", "author", "title", "chapters"), show="headings")
+book_tree = ttk.Treeview(book_tree_box, columns=("author", "title", "chapters"), show="tree headings")
 book_tree_sb = ttk.Scrollbar(book_tree_box, orient="vertical", command=book_tree.yview)
 book_tree.configure(yscrollcommand=book_tree_sb.set)
 book_tree_sb.pack(side="right", fill="y")
 book_tree.pack(side="left", fill="both", expand=True)
 book_tree_box.pack(fill="both", expand=True)
-book_tree.heading("status", text="")
+book_tree.heading("#0", text="")
 book_tree.heading("author", text="Author")
 book_tree.heading("title", text="Title")
 book_tree.heading("chapters", text="Chapters")
-book_tree.column("status", width=55, minwidth=55, stretch=False, anchor="center")
+book_tree.column("#0", width=80, minwidth=80, stretch=False, anchor="center")
 book_tree.column("author", width=120)
 book_tree.column("title", width=200)
 book_tree.column("chapters", width=65, stretch=False)
