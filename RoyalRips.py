@@ -1,5 +1,7 @@
 import os
 import re
+import sys
+import subprocess
 import webbrowser
 import configparser
 import tkinter as tk
@@ -14,6 +16,7 @@ from Epub import fetch_chapter as epub_fetch_chapter, generate_epub, _strip_anti
 
 manager = BooksManager()
 chapters_manager = ChaptersManager()
+EDITOR_PATH = Path(__file__).parent / "Editor.py"
 
 try:
     from PIL import Image, ImageTk
@@ -862,6 +865,7 @@ def show_book_detail(book: Book | None):
         menu.add_command(label=f"Set {'visible' if is_hidden else 'hidden'}", command=do_hide)
         menu.add_command(label="Update", command=do_update_selected)
         menu.add_command(label="Rename", command=do_rename_chapter)
+        menu.add_command(label="View", command=do_view_chapter)
         menu.add_command(label="Edit", command=do_edit_chapter)
         menu.post(event.x_root, event.y_root)
 
@@ -896,6 +900,24 @@ def show_book_detail(book: Book | None):
                 win.bind("<Return>", lambda e: save())
                 break
 
+    def _rebuild_epub(stored, book):
+        for ch in stored:
+            path = chapters_manager.chapter_html_path(book.id, ch.url)
+            if path.exists():
+                ch.fetched = True
+        chapters_manager.save_chapters(book.id, stored)
+        generate_epub(book.id, stored, book, chapters_manager)
+        book.chapters_fetched = sum(1 for c in stored if c.fetched and not c.hidden)
+        book.chapters_found = sum(1 for c in stored if not c.hidden)
+        book.chapters_hidden = sum(1 for c in stored if c.hidden)
+        book.modified_at = datetime.now(timezone.utc).isoformat()
+        try:
+            manager.update_book(book)
+        except RuntimeError as e:
+            with open("debug.log", "a") as f:
+                f.write(f"_rebuild_epub update_book error: {e}\n")
+        _update_book_row(book)
+
     def do_edit_chapter():
         selected = chapter_tree.selection()
         if not selected:
@@ -904,53 +926,39 @@ def show_book_detail(book: Book | None):
         stored = chapters_manager.get_chapters(book.id)
         for ch in stored:
             if ch.url == url:
-                win = tk.Toplevel(root)
-                win.title(f"Edit Chapter - {ch.name}")
-                win.geometry("800x600")
-                win.transient(root)
-                win.grab_set()
-                r_x, r_y, r_w, r_h = root.winfo_x(), root.winfo_y(), root.winfo_width(), root.winfo_height()
-                w_w, w_h = 800, 600
-                win.geometry(f"+{r_x + (r_w - w_w)//2}+{r_y + (r_h - w_h)//2}")
-
-                html = chapters_manager.load_chapter_html(book.id, ch.url) or ""
-
-                modified = False
-
-                btn_frame = ttk.Frame(win)
-                btn_frame.pack(fill="x", padx=4, pady=4)
-
-                text = tk.Text(win, wrap="none", font=("Consolas", 10))
-                text.insert("1.0", html)
-                text.pack(fill="both", expand=True, padx=4, pady=(0, 4))
-
-                sb_y = ttk.Scrollbar(win, orient="vertical", command=text.yview)
-                sb_y.pack(side="right", fill="y")
-                text.configure(yscrollcommand=sb_y.set)
-                sb_x = ttk.Scrollbar(win, orient="horizontal", command=text.xview)
-                sb_x.pack(side="bottom", fill="x")
-                text.configure(xscrollcommand=sb_x.set)
-
-                def save():
-                    new_html = text.get("1.0", "end-1c")
-                    chapters_manager.save_chapter_html(book.id, ch.url, new_html)
-                    nonlocal modified
-                    modified = False
-
-                def do_exit():
-                    if text.edit_modified() or text.get("1.0", "end-1c") != html:
-                        resp = messagebox.askyesnocancel("Unsaved Changes", "Save changes before exiting?")
-                        if resp is None:
-                            return
-                        if resp:
-                            save()
-                    win.destroy()
-
-                ttk.Button(btn_frame, text="Save", command=save).pack(side="left", padx=2)
-                ttk.Button(btn_frame, text="Exit", command=do_exit).pack(side="left", padx=2)
-                win.protocol("WM_DELETE_WINDOW", do_exit)
+                path = chapters_manager.chapter_html_path(book.id, ch.url)
+                if not path.exists():
+                    html = epub_fetch_chapter(ch.url, book.id, ch.url, chapters_manager)
+                    if html is None:
+                        messagebox.showwarning("Error", "Could not fetch chapter content.", parent=root)
+                        return
+                    chapters_manager.save_chapter_html(book.id, ch.url, html)
+                subprocess.run([sys.executable, str(EDITOR_PATH), str(path)])
+                _rebuild_epub(stored, book)
+                refresh_chapter_tree()
                 break
 
+    def do_view_chapter():
+        selected = chapter_tree.selection()
+        if not selected:
+            return
+        url = selected[0]
+        stored = chapters_manager.get_chapters(book.id)
+        for ch in stored:
+            if ch.url == url:
+                path = chapters_manager.chapter_html_path(book.id, ch.url)
+                if not path.exists():
+                    html = epub_fetch_chapter(ch.url, book.id, ch.url, chapters_manager)
+                    if html is None:
+                        messagebox.showwarning("Error", "Could not fetch chapter content.", parent=root)
+                        return
+                    chapters_manager.save_chapter_html(book.id, ch.url, html)
+                subprocess.run([sys.executable, str(EDITOR_PATH), "--viewer", str(path)])
+                _rebuild_epub(stored, book)
+                refresh_chapter_tree()
+                break
+
+    chapter_tree.bind("<Double-1>", lambda e: do_view_chapter())
     chapter_tree.bind("<Button-3>", do_chapter_context_menu)
     global menu_chapter_tree
     menu_chapter_tree = chapter_tree
@@ -1017,6 +1025,11 @@ def do_book_context_menu(event):
     menu.add_command(label="Edit", command=open_edit_book)
     menu.add_command(label=f"Set complete {'inactive' if book.complete else 'active'}", command=lambda: toggle_book_flag(book_id, "complete"))
     menu.add_command(label=f"Set fetch {'inactive' if book.fetch_active else 'active'}", command=lambda: toggle_book_flag(book_id, "fetch_active"))
+    menu.add_separator()
+    menu.add_command(label="Open Epub", command=lambda b=book: (
+        os.startfile(str(BOOKS_DIR / b.id / f"{re.sub(r'[\\/:*?\"<>|]', '_', b.author)} - {re.sub(r'[\\/:*?\"<>|]', '_', b.title)}.epub"))
+    ) if (BOOKS_DIR / b.id / f"{re.sub(r'[\\/:*?\"<>|]', '_', b.author)} - {re.sub(r'[\\/:*?\"<>|]', '_', b.title)}.epub").exists() else None)
+    menu.add_command(label="Open Folder", command=lambda b=book: os.startfile(str(BOOKS_DIR / b.id)))
     menu.add_separator()
     menu.add_command(label="Delete", command=lambda: delete_books([book_id]))
     menu.post(event.x_root, event.y_root)
