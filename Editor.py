@@ -9,7 +9,12 @@ from PyQt6.QtCore import Qt, QRegularExpression, QPoint, QEvent
 from PyQt6.QtGui import QSyntaxHighlighter, QTextCharFormat, QFont, QKeySequence, QShortcut, QPalette, QColor
 from PyQt6.QtWebEngineWidgets import QWebEngineView
 
-SETTINGS_FILE = Path(__file__).parent / "Editor.ini"
+if getattr(sys, 'frozen', False):
+    _EDITOR_BASE = Path(os.path.dirname(sys.executable))
+else:
+    _EDITOR_BASE = Path(__file__).parent
+
+SETTINGS_FILE_PATH_PATH = _EDITOR_BASE / "Editor.ini"
 
 
 
@@ -298,8 +303,8 @@ class MainWindow(QMainWindow):
     def _load_settings(self):
         config = configparser.ConfigParser()
         config.read_dict({"Window": {"width": "1200", "height": "800", "zoom": "0"}})
-        if SETTINGS_FILE.exists():
-            config.read(str(SETTINGS_FILE))
+        if SETTINGS_FILE_PATH.exists():
+            config.read(str(SETTINGS_FILE_PATH))
         w = int(config["Window"]["width"])
         h = int(config["Window"]["height"])
         self.resize(w, h)
@@ -314,7 +319,7 @@ class MainWindow(QMainWindow):
             "height": str(self.height()),
             "zoom": str(self.current_zoom),
         }
-        with open(str(SETTINGS_FILE), "w") as f:
+        with open(str(SETTINGS_FILE_PATH), "w") as f:
             config.write(f)
 
     def _apply_system_theme(self):
@@ -468,7 +473,7 @@ class MainWindow(QMainWindow):
             event.ignore()
 
 
-if __name__ == "__main__":
+def main():
     app = QApplication(sys.argv)
     file_path = None
     viewer_mode = False
@@ -482,3 +487,6 @@ if __name__ == "__main__":
         window._toggle_mode()
     window.show()
     sys.exit(app.exec())
+
+if __name__ == "__main__":
+    main()

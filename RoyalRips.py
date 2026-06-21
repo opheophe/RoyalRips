@@ -14,9 +14,16 @@ import winsound
 from Books import BooksManager, Book, Chapter, fetch_book_info, fetch_cover_image, fetch_chapters, ChaptersManager, BOOKS_DIR
 from Epub import fetch_chapter as epub_fetch_chapter, generate_epub, _strip_antipiracy as normalize_html
 
+if getattr(sys, 'frozen', False):
+    BASE_DIR = Path(sys._MEIPASS)
+    PROGRAM_DIR = Path(os.path.dirname(sys.executable))
+else:
+    BASE_DIR = Path(__file__).parent
+    PROGRAM_DIR = BASE_DIR
+
 manager = BooksManager()
 chapters_manager = ChaptersManager()
-EDITOR_PATH = Path(__file__).parent / "Editor.py"
+EDITOR_PATH = BASE_DIR / "Editor.py"
 
 try:
     from PIL import Image, ImageTk
@@ -24,11 +31,11 @@ try:
 except ImportError:
     HAS_PIL = False
 
-SETTINGS_FILE = Path(__file__).parent / "Settings.ini"
+SETTINGS_FILE = PROGRAM_DIR / "Settings.ini"
 
 def load_settings():
     config = configparser.ConfigParser()
-    config.read_dict({"Window": {"width": "900", "height": "600", "split": "500", "see_hidden": "true"}})
+    config.read_dict({"Window": {"width": "900", "height": "600", "split": "500", "see_hidden": "true", "fetch_on_start": "true"}})
     if SETTINGS_FILE.exists():
         config.read(SETTINGS_FILE)
     return config
@@ -39,6 +46,7 @@ def save_settings(config):
 
 settings = load_settings()
 see_hidden = settings["Window"].get("see_hidden", "true") == "true"
+fetch_on_start = settings["Window"].get("fetch_on_start", "true") == "true"
 fetch_delay = int(settings["Window"].get("delay", "4000"))
 cancel_flag = False
 session_fetched_books = set()
@@ -59,7 +67,7 @@ def _get_status_images():
     if _STATUS_IMAGES is not None:
         return _STATUS_IMAGES
     from PIL import Image
-    base = Path(__file__).parent
+    base = BASE_DIR
     names = ["Complete", "Active", "Incomplete", "Fetched", "Hidden"]
     imgs = {}
     for name in names:
@@ -312,6 +320,11 @@ def refresh_book_list():
     for item_id in selected:
         if book_tree.exists(item_id):
             book_tree.selection_add(item_id)
+    if not book_tree.selection() and books:
+        first = book_tree.get_children()[0]
+        book_tree.selection_set(first)
+        book_tree.focus(first)
+        book_tree.see(first)
 
 
 def _format_eta(seconds: float) -> str:
@@ -419,7 +432,7 @@ def check_and_fetch(btn):
             eta_label.pack_forget()
             abort_btn["state"] = "disabled"
             btn.configure(state="normal")
-            wav = Path(__file__).parent / "success_longer.wav"
+            wav = BASE_DIR / "success_longer.wav"
             if wav.exists():
                 winsound.PlaySound(str(wav), winsound.SND_ASYNC)
             return
@@ -482,7 +495,7 @@ def check_and_fetch(btn):
     eta_label.pack_forget()
     abort_btn["state"] = "disabled"
     btn.configure(state="normal")
-    wav = Path(__file__).parent / "success_longer.wav"
+    wav = BASE_DIR / "success_longer.wav"
     if wav.exists():
         winsound.PlaySound(str(wav), winsound.SND_ASYNC)
 
@@ -509,8 +522,8 @@ def show_update_dialog(book_id: str, ch, list_idx: int, old_html: str, new_html:
 
     left_frame = ttk.Frame(paned)
     right_frame = ttk.Frame(paned)
-    paned.add(left_frame, weight=1)
-    paned.add(right_frame, weight=1)
+    paned.tk.call(paned._w, "add", left_frame._w, "-weight", 1)
+    paned.tk.call(paned._w, "add", right_frame._w, "-weight", 1)
 
     ttk.Label(left_frame, text="Current", font=("", 9, "bold")).pack(anchor="w")
     left_text = tk.Text(left_frame, wrap="none", font=("Courier", 8))
@@ -1028,7 +1041,10 @@ def show_book_detail(book: Book | None):
                         messagebox.showwarning("Error", "Could not fetch chapter content.", parent=root)
                         return
                     chapters_manager.save_chapter_html(book.id, ch.url, html)
-                subprocess.run([sys.executable, str(EDITOR_PATH), str(path)])
+                if getattr(sys, 'frozen', False):
+                    subprocess.run([sys.executable, "--editor", str(path)])
+                else:
+                    subprocess.run([sys.executable, str(EDITOR_PATH), str(path)])
                 _rebuild_epub(stored, book)
                 refresh_chapter_tree()
                 break
@@ -1048,7 +1064,10 @@ def show_book_detail(book: Book | None):
                         messagebox.showwarning("Error", "Could not fetch chapter content.", parent=root)
                         return
                     chapters_manager.save_chapter_html(book.id, ch.url, html)
-                subprocess.run([sys.executable, str(EDITOR_PATH), "--viewer", str(path)])
+                if getattr(sys, 'frozen', False):
+                    subprocess.run([sys.executable, "--viewer", str(path)])
+                else:
+                    subprocess.run([sys.executable, str(EDITOR_PATH), "--viewer", str(path)])
                 _rebuild_epub(stored, book)
                 refresh_chapter_tree()
                 break
@@ -1210,7 +1229,7 @@ def check_and_fetch_single(book_id):
     eta_label.pack_forget()
     abort_btn["state"] = "disabled"
     chk_btn.configure(state="normal")
-    wav = Path(__file__).parent / "success_longer.wav"
+    wav = BASE_DIR / "success_longer.wav"
     if wav.exists():
         winsound.PlaySound(str(wav), winsound.SND_ASYNC)
 
@@ -1267,6 +1286,13 @@ def delete_all_chapters():
         show_book_detail(None)
 
 
+# Editor subprocess mode (one-file PyInstaller)
+if '--editor' in sys.argv or '--viewer' in sys.argv:
+    import Editor as _editor_mod
+    _editor_mod.main()
+    sys.exit(0)
+
+
 root = tk.Tk()
 root.title("RoyalRips")
 try:
@@ -1287,12 +1313,7 @@ def on_close():
     parts = geo.split("+")[0].split("x")
     settings["Window"]["width"] = parts[0]
     settings["Window"]["height"] = parts[1]
-    try:
-        pos = paned.sashpos(0)
-        if pos > 50:
-            settings["Window"]["split"] = str(pos)
-    except Exception:
-        pass
+    save_split()
     settings["Window"]["delay"] = str(fetch_delay)
     save_settings(settings)
     root.destroy()
@@ -1367,20 +1388,28 @@ def set_delay():
     ttk.Button(win, text="OK", command=save).pack(pady=4)
     win.bind("<Return>", lambda e: save())
 
+def toggle_fetch_on_start():
+    global fetch_on_start
+    fetch_on_start = not fetch_on_start
+    settings_menu.entryconfig(2, label=f"Check and fetch on start: {'\u2714' if fetch_on_start else '\u2718'}")
+    settings["Window"]["fetch_on_start"] = "true" if fetch_on_start else "false"
+
 init_see_label = f"See hidden: {'\u2714' if see_hidden else '\u2718'}"
 settings_menu.add_command(label=init_see_label, command=toggle_see_hidden)
 settings_menu.add_command(label="Delay...", command=set_delay)
+init_fetch_label = f"Check and fetch on start: {'\u2714' if fetch_on_start else '\u2718'}"
+settings_menu.add_command(label=init_fetch_label, command=toggle_fetch_on_start)
 
 about_menu = tk.Menu(menubar, tearoff=0)
 about_menu.add_command(label="GitHub", command=lambda: webbrowser.open("https://github.com/opheophe/RoyalRips"))
-about_menu.add_command(label="Open Folder", command=lambda: os.startfile(Path(__file__).parent))
+about_menu.add_command(label="Open Folder", command=lambda: os.startfile(PROGRAM_DIR))
 menubar.add_cascade(label="About", menu=about_menu)
 
 paned = ttk.PanedWindow(root, orient="horizontal")
 paned.pack(fill="both", expand=True, padx=4, pady=4)
 
 book_frame = ttk.Frame(paned)
-paned.add(book_frame, weight=1)
+paned.tk.call(paned._w, "add", book_frame._w, "-weight", 1)
 
 progress_var = tk.IntVar(value=0)
 progress_frame = ttk.Frame(book_frame)
@@ -1423,12 +1452,12 @@ book_tree.bind("<<TreeviewSelect>>", on_book_select)
 book_tree.bind("<Button-3>", do_book_context_menu)
 
 detail_frame = ttk.Frame(paned)
-paned.add(detail_frame, weight=1)
+paned.tk.call(paned._w, "add", detail_frame._w, "-weight", 1)
 
 detail_inner = ttk.Frame(detail_frame, padding=8)
 detail_inner.pack(fill="both", expand=True)
 
-root.after(100, lambda: paned.sashpos(0, split_pos))
+root.after(100, lambda: paned.sashpos(0, max(200, split_pos)))
 
 def save_split(event=None):
     try:
@@ -1437,8 +1466,17 @@ def save_split(event=None):
             settings["Window"]["split"] = str(pos)
     except Exception:
         pass
-detail_frame.bind("<Configure>", save_split, add="+")
+
+def _set_initial_sash(event=None):
+    root.unbind("<Map>")
+    root.update_idletasks()
+    paned.sashpos(0, max(200, split_pos))
+
+root.bind("<Map>", _set_initial_sash)
 
 refresh_book_list()
+
+if fetch_on_start:
+    root.after(500, lambda: check_and_fetch(check_fetch_btn))
 
 root.mainloop()

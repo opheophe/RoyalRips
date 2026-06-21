@@ -7,8 +7,15 @@ from urllib.request import urlopen, Request
 from uuid import uuid4
 from pathlib import Path
 import html
+import os
+import sys
 
-BOOKS_DIR = Path(__file__).parent / "Books"
+if getattr(sys, 'frozen', False):
+    _BOOKS_BASE = Path(os.path.dirname(sys.executable))
+else:
+    _BOOKS_BASE = Path(__file__).parent
+
+BOOKS_DIR = _BOOKS_BASE / "Books"
 BOOKS_FILE = BOOKS_DIR / "books.xml"
 
 
