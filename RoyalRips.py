@@ -921,9 +921,9 @@ def show_book_detail(book: Book | None):
     chapter_tree.heading("#0", text="")
     chapter_tree.heading("title", text="Title")
     chapter_tree.heading("date", text="Date Posted")
-    chapter_tree.column("#0", width=55, minwidth=55, stretch=False, anchor="center")
-    chapter_tree.column("title", width=250)
-    chapter_tree.column("date", width=100, stretch=False)
+    chapter_tree.column("#0", width=60, minwidth=55, stretch=False, anchor="center")
+    chapter_tree.column("title", width=350)
+    chapter_tree.column("date", width=120, stretch=False)
     if not hasattr(chapter_tree, '_status_photos'):
         chapter_tree._status_photos = {}
     chapter_tree.tag_configure("hidden", background="#e0e0e0")
@@ -1081,6 +1081,8 @@ def show_book_detail(book: Book | None):
     chapter_tree.do_delete_chapters = do_delete_chapters
 
     refresh_chapter_tree()
+
+    root.after_idle(lambda: paned.sashpos(0, max(200, split_pos)))
 
 
 def on_book_select(event):
