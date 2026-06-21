@@ -69,7 +69,6 @@ class HTMLHighlighter(QSyntaxHighlighter):
 
     @staticmethod
     def _color(hex_str):
-        from PyQt6.QtGui import QColor
         return QColor(hex_str)
 
     def highlightBlock(self, text):

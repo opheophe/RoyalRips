@@ -66,7 +66,6 @@ def _get_status_images():
     global _STATUS_IMAGES
     if _STATUS_IMAGES is not None:
         return _STATUS_IMAGES
-    from PIL import Image
     base = BASE_DIR
     names = ["Complete", "Active", "Incomplete", "Fetched", "Hidden"]
     imgs = {}
@@ -427,14 +426,10 @@ def check_and_fetch(btn):
                 if not ch.fetched:
                     all_to_fetch.append((book, ch))
         if not all_to_fetch:
-            messagebox.showinfo("Done", "All chapters already fetched")
             progress_bar.pack_forget()
             eta_label.pack_forget()
             abort_btn["state"] = "disabled"
             btn.configure(state="normal")
-            wav = BASE_DIR / "success_longer.wav"
-            if wav.exists():
-                winsound.PlaySound(str(wav), winsound.SND_ASYNC)
             return
         progress_bar["maximum"] = len(all_to_fetch)
         progress_var.set(0)
@@ -788,7 +783,6 @@ def show_book_detail(book: Book | None):
         stored = chapters_manager.get_chapters(book.id)
         to_fetch = [(i, ch) for i, ch in enumerate(stored) if not ch.fetched]
         if not to_fetch:
-            messagebox.showinfo("Done", "All chapters already fetched")
             return
         global cancel_flag
         cancel_flag = False
@@ -1448,7 +1442,7 @@ book_tree.heading("chapters", text="Chapters")
 book_tree.column("#0", width=80, minwidth=80, stretch=False, anchor="center")
 book_tree.column("author", width=120)
 book_tree.column("title", width=200)
-book_tree.column("chapters", width=65, stretch=False)
+book_tree.column("chapters", width=100, stretch=False)
 book_tree.tag_configure("session_fetched", background="#ffff99")
 book_tree.bind("<<TreeviewSelect>>", on_book_select)
 book_tree.bind("<Button-3>", do_book_context_menu)
