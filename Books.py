@@ -27,8 +27,7 @@ class Book:
     chapters_found: int = 0
     chapters_hidden: int = 0
     tags: list[str] = field(default_factory=list)
-    fetch_active: bool = True
-    complete: bool = False
+    status: str = "Active"
     has_cover: bool = False
     id: str = field(default_factory=lambda: datetime.now().strftime("%Y%m%d%H%M%S") + f"{datetime.now().microsecond // 1000:03d}")
     created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
@@ -185,8 +184,7 @@ class BooksManager:
         ET.SubElement(e, "chapters_hidden").text = str(book.chapters_hidden)
         ET.SubElement(e, "tags").text = ", ".join(book.tags)
         ET.SubElement(e, "has_cover").text = str(book.has_cover).lower()
-        ET.SubElement(e, "fetch_active").text = str(book.fetch_active).lower()
-        ET.SubElement(e, "complete").text = str(book.complete).lower()
+        ET.SubElement(e, "status").text = book.status
         ET.SubElement(e, "last_server_update").text = book.last_server_update
         ET.SubElement(e, "badge").text = book.badge
         return e
@@ -202,8 +200,7 @@ class BooksManager:
             chapters_hidden=int(e.findtext("chapters_hidden", "0")),
             tags=[t.strip() for t in e.findtext("tags", "").split(",") if t.strip()],
             has_cover=e.findtext("has_cover", "false") == "true",
-            fetch_active=e.findtext("fetch_active", "true") == "true",
-            complete=e.findtext("complete", "false") == "true",
+            status="Active" if e.findtext("status", "Active") not in ("Active", "Complete", "Inactive") else e.findtext("status", "Active"),
             last_server_update=e.findtext("last_server_update", ""),
             badge=e.findtext("badge", ""),
         )

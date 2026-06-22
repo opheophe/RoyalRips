@@ -36,7 +36,7 @@ SETTINGS_FILE = PROGRAM_DIR / "Settings.ini"
 
 def load_settings():
     config = configparser.ConfigParser()
-    config.read_dict({"Window": {"width": "900", "height": "600", "split": "500", "see_hidden": "true", "fetch_on_start": "true"}})
+    config.read_dict({"Window": {"width": "1500", "height": "560", "split": "500", "split_preview": "500", "preview_width": "1000", "preview_zoom": "0", "table_font_size": "9", "delay": "2000", "see_hidden": "true", "fetch_on_start": "false", "show_preview": "true"}})
     if SETTINGS_FILE.exists():
         config.read(SETTINGS_FILE)
     return config
@@ -47,10 +47,10 @@ def save_settings(config):
 
 settings = load_settings()
 see_hidden = settings["Window"].get("see_hidden", "true") == "true"
-show_preview = settings["Window"].get("show_preview", "false") == "true"
-fetch_on_start = settings["Window"].get("fetch_on_start", "true") == "true"
-fetch_delay = int(settings["Window"].get("delay", "4000"))
-preview_width = int(settings["Window"].get("preview_width", "300"))
+show_preview = settings["Window"].get("show_preview", "true") == "true"
+fetch_on_start = settings["Window"].get("fetch_on_start", "false") == "true"
+fetch_delay = int(settings["Window"].get("delay", "2000"))
+preview_width = int(settings["Window"].get("preview_width", "1000"))
 preview_zoom = int(settings["Window"].get("preview_zoom", "0"))
 table_font_size = int(settings["Window"].get("table_font_size", "9"))
 cancel_flag = False
@@ -60,12 +60,6 @@ fetch_times = []
 menu_chapter_tree = None
 _sort_col = "author"
 _sort_rev = False
-SYM_COMPLETE = "\u2714"
-SYM_ACTIVE = "\u25cf"
-SYM_UNFETCHED = "\u274c"
-SYM_FETCHED = "\u2714"
-SYM_HIDDEN = "\u2298"
-
 STATUS_ICON_HEIGHT = 12
 _STATUS_IMAGES = None
 
@@ -74,7 +68,7 @@ def _get_status_images():
     if _STATUS_IMAGES is not None:
         return _STATUS_IMAGES
     base = BASE_DIR
-    names = ["Complete", "Active", "Incomplete", "Fetched", "Hidden"]
+    names = ["Complete", "Active", "Inactive", "Incomplete", "Fetched", "Hidden"]
     imgs = {}
     for name in names:
         p = base / f"Image_{name}.png"
@@ -89,15 +83,10 @@ def _get_status_images():
 
 def _stitch_status(book):
     imgs = _get_status_images()
-    parts = []
-    if book.complete:
-        parts.append(imgs["Complete"])
-    if book.fetch_active:
-        parts.append(imgs["Active"])
-    if book.chapters_found > book.chapters_fetched:
+    key = book.status if book.status in imgs else "Active"
+    parts = [imgs[key]]
+    if book.chapters_found == 0 or book.chapters_found > book.chapters_fetched:
         parts.append(imgs["Incomplete"])
-    if not parts:
-        return None
     w = sum(img.width for img in parts)
     h = max(img.height for img in parts)
     dst = Image.new("RGBA", (w, h), (0, 0, 0, 0))
@@ -117,7 +106,6 @@ def _stitch_chapter_status(chapter):
     else:
         key = "Incomplete"
     return imgs[key].copy()
-    return dst
 
 
 def open_add_book(*, edit_book: Book | None = None):
@@ -138,7 +126,7 @@ def open_add_book(*, edit_book: Book | None = None):
     frame.columnconfigure(1, weight=1)
 
     cover_data = {"path": None, "raw_bytes": None}
-    _fetched_badge = [""]
+    _fetched_badge = [edit_book.badge if is_edit else ""]
 
     if is_edit and edit_book.has_cover and edit_book.cover_path.exists():
         cover_data["raw_bytes"] = edit_book.cover_path.read_bytes()
@@ -185,7 +173,9 @@ def open_add_book(*, edit_book: Book | None = None):
     title_var = tk.StringVar(value=edit_book.title if is_edit else "")
     author_var = tk.StringVar(value=edit_book.author if is_edit else "")
     tags_var = tk.StringVar(value=", ".join(edit_book.tags) if is_edit else "")
-    status_var = tk.StringVar()
+    status_var = tk.StringVar(value=edit_book.status if is_edit else "Active")
+    badge_var = tk.StringVar(value=edit_book.badge if is_edit else "")
+    feedback_var = tk.StringVar()
 
     ttk.Label(frame, text="URL:").grid(row=0, column=1, sticky="w")
     url_entry = ttk.Entry(frame, textvariable=url_var, width=60)
@@ -200,19 +190,20 @@ def open_add_book(*, edit_book: Book | None = None):
     author_entry = ttk.Entry(frame, textvariable=author_var, width=60)
     author_entry.grid(row=2, column=2, padx=(4, 0), sticky="ew")
 
-    ttk.Label(frame, text="Tags:").grid(row=3, column=1, sticky="w")
-    tags_entry = ttk.Entry(frame, textvariable=tags_var, width=60)
-    tags_entry.grid(row=3, column=2, padx=(4, 0), sticky="ew")
+    ttk.Label(frame, text="Badge:").grid(row=3, column=1, sticky="w")
+    badge_entry = ttk.Entry(frame, textvariable=badge_var, width=60, state="readonly")
+    badge_entry.grid(row=3, column=2, padx=(4, 0), sticky="ew")
 
-    status_label = ttk.Label(frame, textvariable=status_var, foreground="gray")
-    status_label.grid(row=4, column=2, sticky="w")
+    ttk.Label(frame, text="Tags:").grid(row=4, column=1, sticky="w")
+    tags_entry = ttk.Entry(frame, textvariable=tags_var, width=60, state="readonly")
+    tags_entry.grid(row=4, column=2, padx=(4, 0), sticky="ew")
 
-    fetch_active_var = tk.BooleanVar(value=edit_book.fetch_active if is_edit else True)
-    complete_var = tk.BooleanVar(value=edit_book.complete if is_edit else False)
-    toggles_frame = ttk.Frame(frame)
-    toggles_frame.grid(row=5, column=1, columnspan=2, sticky="w", pady=(4, 0))
-    ttk.Checkbutton(toggles_frame, text="Fetch active", variable=fetch_active_var).pack(side="left", padx=(0, 12))
-    ttk.Checkbutton(toggles_frame, text="Complete", variable=complete_var).pack(side="left")
+    feedback_label = ttk.Label(frame, textvariable=feedback_var, foreground="gray")
+    feedback_label.grid(row=5, column=2, sticky="w")
+
+    ttk.Label(frame, text="Status:").grid(row=6, column=1, sticky="w")
+    status_combo = ttk.Combobox(frame, textvariable=status_var, values=["Active", "Complete", "Inactive"], state="readonly", width=15)
+    status_combo.grid(row=6, column=2, padx=(4, 0), sticky="w")
 
     frame.columnconfigure(2, weight=1)
 
@@ -220,7 +211,7 @@ def open_add_book(*, edit_book: Book | None = None):
         url = url_var.get().strip()
         if not url:
             return
-        status_var.set("Fetching...")
+        feedback_var.set("Fetching...")
         root.update_idletasks()
         info = fetch_book_info(url)
         if info["title"]:
@@ -231,15 +222,16 @@ def open_add_book(*, edit_book: Book | None = None):
             tags_var.set(", ".join(info["tags"]))
         if info["badge"]:
             _fetched_badge[0] = info["badge"]
+            badge_var.set(info["badge"])
         if info["cover_url"]:
             data = fetch_cover_image(info["cover_url"])
             if data:
                 cover_data["raw_bytes"] = data
                 _display_cover(data)
         if info["title"] or info["author"] or info["tags"]:
-            status_var.set("Fetched successfully")
+            feedback_var.set("Fetched successfully")
         else:
-            status_var.set("Could not auto-fetch \u2013 enter manually")
+            feedback_var.set("Could not auto-fetch \u2013 enter manually")
 
     def on_url_change(*_):
         if not is_edit and url_var.get().strip():
@@ -261,16 +253,14 @@ def open_add_book(*, edit_book: Book | None = None):
                             has_cover=cover_data["raw_bytes"] is not None,
                             chapters_fetched=edit_book.chapters_fetched,
                             chapters_found=edit_book.chapters_found,
-                            fetch_active=fetch_active_var.get(),
-                            complete=complete_var.get(),
+                            status=status_var.get(),
                             id=edit_book.id, created_at=edit_book.created_at,
                             badge=_fetched_badge[0])
                 manager.update_book(book)
             else:
                 book = Book(url=url, title=title, author=author, tags=tags,
                             has_cover=cover_data["raw_bytes"] is not None,
-                            fetch_active=fetch_active_var.get(),
-                            complete=complete_var.get(),
+                            status=status_var.get(),
                             badge=_fetched_badge[0])
                 manager.add_book(book)
             if cover_data["raw_bytes"]:
@@ -281,7 +271,7 @@ def open_add_book(*, edit_book: Book | None = None):
             messagebox.showerror("Error", f"Could not save book:\n{e}", parent=win)
 
     btn_frame = ttk.Frame(frame)
-    btn_frame.grid(row=6, column=1, columnspan=2, pady=(6, 0))
+    btn_frame.grid(row=7, column=1, columnspan=2, pady=(6, 0))
     ttk.Button(btn_frame, text="Save", command=save).pack(side="left", padx=4)
     if is_edit:
         ttk.Button(btn_frame, text="Refetch", command=do_fetch).pack(side="left", padx=4)
@@ -364,6 +354,16 @@ def _format_eta(seconds: float) -> str:
     return f"{m}m {s}s"
 
 
+def _open_epub_or_error(book):
+    safe_author = re.sub(r'[\\/:*?"<>|]', "_", book.author)
+    safe_title = re.sub(r'[\\/:*?"<>|]', "_", book.title)
+    epub_path = BOOKS_DIR / book.id / f"{safe_author} - {safe_title}.epub"
+    if epub_path.exists():
+        os.startfile(epub_path)
+    else:
+        messagebox.showerror("Error", "No epub file found. Run Check & Fetch first.", parent=root)
+
+
 def _update_book_row(book):
     if not book_tree.exists(book.id):
         return
@@ -396,7 +396,7 @@ def check_and_fetch(btn):
     progress_bar.pack(side="left", fill="x", expand=True)
     eta_label.pack(side="left", padx=(8, 0))
     try:
-        books = [b for b in manager.all_books() if b.fetch_active]
+        books = [b for b in manager.all_books() if b.status == "Active"]
         if not books:
             progress_bar.pack_forget()
             eta_label.pack_forget()
@@ -723,24 +723,17 @@ def show_book_detail(book: Book | None):
         wrap_labels.append(latest_lbl)
 
     if HAS_PIL:
-        imgs = _get_status_images()
-        status_photos = None
-        for show, img_key, text in [
-            (book.complete, "Complete", "Complete"),
-            (book.fetch_active, "Active", "Fetch active"),
-            (book.chapters_found > book.chapters_fetched, "Incomplete", "Unfetched"),
-        ]:
-            if show:
-                photo = ImageTk.PhotoImage(imgs[img_key])
-                if status_photos is None:
-                    status_photos = []
-                    detail_inner._status_photos = status_photos
-                status_photos.append(photo)
-                row = ttk.Frame(info_frame)
-                row.pack(anchor="w")
-                ttk.Label(row, image=photo).pack(side="left")
-                ttk.Label(row, text=text).pack(side="left", padx=(3, 0))
-                wrap_labels.append(row)
+        stitched = _stitch_status(book)
+        if stitched:
+            photo = ImageTk.PhotoImage(stitched)
+            if not hasattr(detail_inner, '_status_photos'):
+                detail_inner._status_photos = []
+            detail_inner._status_photos.append(photo)
+            row = ttk.Frame(info_frame)
+            row.pack(anchor="w")
+            ttk.Label(row, image=photo).pack(side="left")
+            ttk.Label(row, text=f"Status: {book.status}", font=("", 9)).pack(side="left", padx=(3, 0))
+            wrap_labels.append(row)
 
     root.after(10, lambda: set_wraplength(detail_inner.winfo_width() - 160))
     detail_inner.bind("<Configure>", lambda e: set_wraplength(e.width - 160), add="+")
@@ -949,6 +942,8 @@ def show_book_detail(book: Book | None):
         epub_path = BOOKS_DIR / book.id / f"{safe_author} - {safe_title}.epub"
         if epub_path.exists():
             os.startfile(epub_path)
+        else:
+            messagebox.showerror("Error", "No epub file found. Run Check & Fetch first.", parent=root)
 
     ttk.Button(btn_frame, text="Open Epub", command=do_open_epub).pack(side="left", padx=2)
     ttk.Button(btn_frame, text="Get list", command=do_get_list).pack(side="left", padx=2)
@@ -1195,12 +1190,10 @@ def open_edit_book():
     if not selection:
         messagebox.showinfo("No Selection", "Select a book in the list first.")
         return
-    if len(selection) > 1:
-        messagebox.showwarning("Multiple Selection", "Only one book can be edited at a time.")
-        return
-    book = manager.get_book(selection[0])
-    if book:
-        open_add_book(edit_book=book)
+    for book_id in selection:
+        book = manager.get_book(book_id)
+        if book:
+            open_add_book(edit_book=book)
 
 
 def clone_book(book_id=None):
@@ -1217,7 +1210,7 @@ def clone_book(book_id=None):
         return
     dst = Book(
         url=src.url, title=src.title, author=src.author,
-        tags=list(src.tags), fetch_active=src.fetch_active, complete=src.complete,
+        tags=list(src.tags), status=src.status,
         has_cover=src.has_cover, chapters_fetched=src.chapters_fetched,
         chapters_found=src.chapters_found, chapters_hidden=src.chapters_hidden,
     )
@@ -1276,17 +1269,152 @@ def delete_books(book_ids=None):
 
 
 def check_and_fetch_selected():
+    global cancel_flag, get_list_times, fetch_times
     selected = book_tree.selection()
     if not selected:
         return
-    for book_id in selected:
-        check_and_fetch_single(book_id)
-
-
-def toggle_multi_flag(flag):
-    selected = book_tree.selection()
-    for book_id in selected:
-        toggle_book_flag(book_id, flag)
+    books = [manager.get_book(bid) for bid in selected]
+    books = [b for b in books if b]
+    if not books:
+        return
+    chk_btn = check_fetch_btn
+    chk_btn.configure(state="disabled")
+    cancel_flag = False
+    abort_btn["state"] = "normal"
+    progress_bar.pack(side="left", fill="x", expand=True)
+    eta_label.pack(side="left", padx=(8, 0))
+    try:
+        # Phase 1: get list for all selected books
+        progress_bar["maximum"] = len(books)
+        progress_var.set(0)
+        eta_label.configure(text="")
+        root.update_idletasks()
+        for i, book in enumerate(books):
+            if cancel_flag:
+                break
+            t0 = time.time()
+            stored_before = chapters_manager.get_chapters(book.id)
+            count_before = len(stored_before)
+            chapters = fetch_chapters(book.url)
+            elapsed = time.time() - t0
+            get_list_times.append(elapsed)
+            if cancel_flag:
+                break
+            if chapters:
+                chapters_manager.merge_chapters(book.id, chapters)
+            stored = chapters_manager.get_chapters(book.id)
+            if len(stored) > count_before:
+                book.chapters_hidden = sum(1 for ch in stored if ch.hidden)
+                book.chapters_fetched = sum(1 for ch in stored if ch.fetched and not ch.hidden)
+                book.chapters_found = sum(1 for ch in stored if not ch.hidden)
+                book.modified_at = datetime.now(timezone.utc).isoformat()
+                try:
+                    manager.update_book(book)
+                except RuntimeError as e:
+                    with open("debug.log", "a") as f:
+                        f.write(f"check_and_fetch_selected phase1 update_book error: {e}\n")
+                _update_book_row(book)
+            _update_last_server_update(book)
+            info = fetch_book_info(book.url)
+            if info.get("badge"):
+                book.badge = info["badge"]
+            if info.get("tags"):
+                book.tags = info["tags"]
+            manager.update_book(book)
+            _update_book_row(book)
+            progress_var.set(i + 1)
+            remaining = len(books) - (i + 1)
+            avg = sum(get_list_times) / len(get_list_times) if get_list_times else 0
+            eta = remaining * (avg + fetch_delay / 1000)
+            eta_label.configure(text=_format_eta(eta))
+            root.update_idletasks()
+            if i < len(books) - 1 and not cancel_flag:
+                root.update()
+                time.sleep(fetch_delay / 1000)
+        if cancel_flag:
+            refresh_book_list()
+            progress_bar.pack_forget()
+            eta_label.pack_forget()
+            abort_btn["state"] = "disabled"
+            chk_btn.configure(state="normal")
+            return
+        # Phase 2: collect and fetch all unfetched chapters
+        all_to_fetch = []
+        book_chapters = {}
+        for book in books:
+            stored = chapters_manager.get_chapters(book.id)
+            book_chapters[book.id] = stored
+            for ch in stored:
+                if not ch.fetched:
+                    all_to_fetch.append((book, ch))
+        if not all_to_fetch:
+            progress_bar.pack_forget()
+            eta_label.pack_forget()
+            abort_btn["state"] = "disabled"
+            chk_btn.configure(state="normal")
+            return
+        progress_bar["maximum"] = len(all_to_fetch)
+        progress_var.set(0)
+        eta_label.configure(text="")
+        root.update_idletasks()
+        books_with_fetches = set()
+        for idx, (book, ch) in enumerate(all_to_fetch):
+            if cancel_flag:
+                break
+            t0 = time.time()
+            result = epub_fetch_chapter(ch.url, book.id, ch.url, chapters_manager)
+            elapsed = time.time() - t0
+            fetch_times.append(elapsed)
+            if result is not None:
+                stored = book_chapters[book.id]
+                for sc in stored:
+                    if sc.url == ch.url:
+                        sc.fetched = True
+                        break
+                book.chapters_fetched = sum(1 for c in stored if c.fetched and not c.hidden)
+                book.chapters_found = sum(1 for c in stored if not c.hidden)
+                book.chapters_hidden = sum(1 for c in stored if c.hidden)
+                books_with_fetches.add(book.id)
+            progress_var.set(idx + 1)
+            remaining = len(all_to_fetch) - (idx + 1)
+            avg = sum(fetch_times) / len(fetch_times) if fetch_times else 0
+            eta = remaining * (avg + fetch_delay / 1000)
+            eta_label.configure(text=_format_eta(eta))
+            root.update_idletasks()
+            if idx < len(all_to_fetch) - 1 and not cancel_flag:
+                root.update()
+                time.sleep(fetch_delay / 1000)
+        if cancel_flag:
+            refresh_book_list()
+            progress_bar.pack_forget()
+            eta_label.pack_forget()
+            abort_btn["state"] = "disabled"
+            chk_btn.configure(state="normal")
+            return
+        for book in books:
+            if book.id in books_with_fetches:
+                stored = book_chapters[book.id]
+                chapters_manager.save_chapters(book.id, stored)
+                generate_epub(book.id, stored, book, chapters_manager)
+                book.modified_at = datetime.now(timezone.utc).isoformat()
+                try:
+                    manager.update_book(book)
+                except RuntimeError as e:
+                    with open("debug.log", "a") as f:
+                        f.write(f"check_and_fetch_selected save error: {e}\n")
+                _update_book_row(book)
+                session_fetched_books.add(book.id)
+        refresh_book_list()
+    except Exception as e:
+        with open("debug.log", "a") as f:
+            f.write(f"check_and_fetch_selected error: {e}\n")
+    progress_bar.pack_forget()
+    eta_label.pack_forget()
+    abort_btn["state"] = "disabled"
+    chk_btn.configure(state="normal")
+    wav = BASE_DIR / "success_longer.wav"
+    if wav.exists():
+        winsound.PlaySound(str(wav), winsound.SND_ASYNC)
 
 
 def do_book_context_menu(event):
@@ -1306,12 +1434,9 @@ def do_book_context_menu(event):
         menu.add_command(label="Check and fetch", command=lambda: check_and_fetch_selected())
         menu.add_command(label="Clone book", command=lambda: clone_book(single_id))
         menu.add_command(label="Edit", command=open_edit_book)
-        menu.add_command(label=f"Set complete {'inactive' if book.complete else 'active'}", command=lambda: toggle_book_flag(single_id, "complete"))
-        menu.add_command(label=f"Set fetch {'inactive' if book.fetch_active else 'active'}", command=lambda: toggle_book_flag(single_id, "fetch_active"))
+        menu.add_command(label="Cycle Status", command=lambda: cycle_status(single_id))
         menu.add_separator()
-        menu.add_command(label="Open Epub", command=lambda b=book: (
-            os.startfile(str(BOOKS_DIR / b.id / f"{re.sub(r'[\\/:*?\"<>|]', '_', b.author)} - {re.sub(r'[\\/:*?\"<>|]', '_', b.title)}.epub"))
-        ) if (BOOKS_DIR / b.id / f"{re.sub(r'[\\/:*?\"<>|]', '_', b.author)} - {re.sub(r'[\\/:*?\"<>|]', '_', b.title)}.epub").exists() else None)
+        menu.add_command(label="Open Epub", command=lambda b=book: _open_epub_or_error(b))
         menu.add_command(label="Open Folder", command=lambda b=book: os.startfile(str(BOOKS_DIR / b.id)))
         menu.add_separator()
         menu.add_command(label="Delete", command=lambda: delete_books())
@@ -1319,8 +1444,8 @@ def do_book_context_menu(event):
         book = manager.get_book(selected[0])
         menu.add_command(label="Check and fetch", command=lambda: check_and_fetch_selected())
         if book:
-            menu.add_command(label=f"Set complete {'inactive' if book.complete else 'active'}", command=lambda: toggle_multi_flag("complete"))
-            menu.add_command(label=f"Set fetch {'inactive' if book.fetch_active else 'active'}", command=lambda: toggle_multi_flag("fetch_active"))
+            menu.add_command(label="Edit", command=open_edit_book)
+            menu.add_command(label="Cycle Status", command=cycle_multi_status)
         menu.add_separator()
         menu.add_command(label="Delete", command=lambda: delete_books())
     menu.post(event.x_root, event.y_root)
@@ -1434,25 +1559,30 @@ def check_and_fetch_single(book_id):
         winsound.PlaySound(str(wav), winsound.SND_ASYNC)
 
 
-def toggle_book_flag(book_id, flag):
+_NEXT_STATUS = {"Inactive": "Active", "Active": "Complete", "Complete": "Inactive"}
+
+def cycle_status(book_id):
     book = manager.get_book(book_id)
     if not book:
         return
-    if flag == "complete":
-        book.complete = not book.complete
-    elif flag == "fetch_active":
-        book.fetch_active = not book.fetch_active
+    if book.status not in _NEXT_STATUS:
+        book.status = "Active"
+    book.status = _NEXT_STATUS[book.status]
     book.modified_at = datetime.now(timezone.utc).isoformat()
     try:
         manager.update_book(book)
     except RuntimeError as e:
         with open("debug.log", "a") as f:
-            f.write(f"toggle_book_flag update_book error: {e}\n")
+            f.write(f"cycle_status update_book error: {e}\n")
         return
     _update_book_row(book)
     sel = book_tree.selection()
     if sel and sel[0] == book.id:
         show_book_detail(book)
+
+def cycle_multi_status():
+    for item in book_tree.selection():
+        cycle_status(item)
 
 
 def delete_all_chapters():
@@ -1582,9 +1712,14 @@ root.title("RoyalRips")
 ico = BASE_DIR / "icon.ico"
 if ico.exists():
     try:
-        root.iconbitmap(str(ico))
+        from PIL import Image, ImageTk
+        img = Image.open(ico)
+        root.tk.call("wm", "iconphoto", root._w, ImageTk.PhotoImage(img))
     except Exception:
-        pass
+        try:
+            root.iconbitmap(str(ico))
+        except Exception:
+            pass
 style = ttk.Style()
 def _apply_table_font():
     style.configure("Treeview", font=("Segoe UI Emoji", table_font_size))
@@ -1600,8 +1735,8 @@ def _adjust_table_font(delta):
     table_font_size = new_size
     _apply_table_font()
 
-win_width = int(settings["Window"].get("width", 900))
-win_height = int(settings["Window"].get("height", 600))
+    win_width = int(settings["Window"].get("width", 1500))
+    win_height = int(settings["Window"].get("height", 560))
 split_pos = int(settings["Window"].get("split", 500))
 split_preview = int(settings["Window"].get("split_preview", "500"))
 root.geometry(f"{win_width}x{win_height}")
