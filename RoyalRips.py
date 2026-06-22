@@ -1825,7 +1825,7 @@ def run_headless_update(do_beep=False):
         winsound.PlaySound(str(BASE_DIR / "success_longer.wav"), winsound.SND_ASYNC)
 
 
-if len(sys.argv) > 1 and '--update' in sys.argv:
+if len(sys.argv) > 1 and '--checkfetch' in sys.argv:
     custom_delay = fetch_delay
     do_beep = False
     arg_i = 1
@@ -1977,12 +1977,12 @@ def set_delay():
 def show_parameters():
     msg = (
         "RoyalRips Command Line Parameters\n\n"
-        "  --update        Run headless update and exit\n"
+        "  --checkfetch        Run headless update and exit\n"
         "  --delay <ms>    Override fetch delay (msec)\n"
         "  --beep          Play sound when update completes\n\n"
         "Examples:\n"
-        "  RoyalRips.exe --update\n"
-        "  RoyalRips.exe --update --delay 1000 --beep"
+        "  RoyalRips.exe --checkfetch\n"
+        "  RoyalRips.exe --checkfetch --delay 1000 --beep"
     )
     messagebox.showinfo("Parameters", msg, parent=root)
 
