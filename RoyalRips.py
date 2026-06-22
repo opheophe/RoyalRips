@@ -1698,8 +1698,13 @@ def update_preview_pane(event=None):
         preview_text.insert("end", segment)
     preview_text.configure(state="disabled")
 
-def run_headless_update(do_beep=False):
+def run_headless_update(do_beep=False, show_output=False):
     global fetch_delay
+    if sys.stdout is None and show_output:
+        import ctypes
+        ctypes.windll.kernel32.AllocConsole()
+        sys.stdout = open('CONOUT$', 'w')
+        sys.stderr = open('CONOUT$', 'w')
     print("=" * 60)
     print("  RoyalRips Headless Update")
     print("=" * 60)
@@ -1828,6 +1833,7 @@ def run_headless_update(do_beep=False):
 if len(sys.argv) > 1 and '--checkfetch' in sys.argv:
     custom_delay = fetch_delay
     do_beep = False
+    show_output = False
     arg_i = 1
     while arg_i < len(sys.argv):
         arg = sys.argv[arg_i]
@@ -1839,10 +1845,12 @@ if len(sys.argv) > 1 and '--checkfetch' in sys.argv:
                 pass
         elif arg == '--beep':
             do_beep = True
+        elif arg == '--showoutput':
+            show_output = True
         arg_i += 1
     old_delay = fetch_delay
     fetch_delay = custom_delay
-    run_headless_update(do_beep=do_beep)
+    run_headless_update(do_beep=do_beep, show_output=show_output)
     fetch_delay = old_delay
     sys.exit(0)
 
@@ -1977,12 +1985,14 @@ def set_delay():
 def show_parameters():
     msg = (
         "RoyalRips Command Line Parameters\n\n"
-        "  --checkfetch        Run headless update and exit\n"
+        "  --checkfetch    Run headless check-and-fetch and exit (silent)\n"
         "  --delay <ms>    Override fetch delay (msec)\n"
-        "  --beep          Play sound when update completes\n\n"
+        "  --beep          Play sound when update completes\n"
+        "  --showoutput    Show console output (use with --checkfetch)\n\n"
         "Examples:\n"
         "  RoyalRips.exe --checkfetch\n"
-        "  RoyalRips.exe --checkfetch --delay 1000 --beep"
+        "  RoyalRips.exe --checkfetch --delay 1000 --beep\n"
+        "  RoyalRips.exe --checkfetch --showoutput"
     )
     messagebox.showinfo("Parameters", msg, parent=root)
 
