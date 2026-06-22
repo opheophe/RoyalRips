@@ -34,6 +34,7 @@ class Book:
     created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     modified_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     last_server_update: str = ""
+    badge: str = ""
 
     @property
     def cover_path(self) -> Path:
@@ -187,6 +188,7 @@ class BooksManager:
         ET.SubElement(e, "fetch_active").text = str(book.fetch_active).lower()
         ET.SubElement(e, "complete").text = str(book.complete).lower()
         ET.SubElement(e, "last_server_update").text = book.last_server_update
+        ET.SubElement(e, "badge").text = book.badge
         return e
 
     def _element_to_book(self, e: ET.Element) -> Book:
@@ -203,6 +205,7 @@ class BooksManager:
             fetch_active=e.findtext("fetch_active", "true") == "true",
             complete=e.findtext("complete", "false") == "true",
             last_server_update=e.findtext("last_server_update", ""),
+            badge=e.findtext("badge", ""),
         )
 
     def all_books(self) -> list[Book]:
@@ -260,15 +263,20 @@ class BooksManager:
 
 
 class _PageParser(HTMLParser):
+    _BADGE_LOOKUP = {v.lower(): v for v in ("Ongoing", "Completed", "Hiatus", "Inactive", "Dropped", "Stub")}
+
     def __init__(self):
         super().__init__()
         self.title = ""
         self.author = ""
         self.tags: list[str] = []
         self.cover_url = ""
+        self.badge = ""
         self._in_title = False
         self._capturing_tag = False
         self._tag_buffer = ""
+        self._in_badge_label = False
+        self._badge_buffer = ""
 
     def handle_starttag(self, tag, attrs):
         attrs_dict = dict(attrs)
@@ -288,6 +296,11 @@ class _PageParser(HTMLParser):
             if "fiction-tag" in cls:
                 self._capturing_tag = True
                 self._tag_buffer = ""
+        if tag == "span" and not self.badge:
+            cls = attrs_dict.get("class", "")
+            if "bg-blue-hoki" in cls:
+                self._in_badge_label = True
+                self._badge_buffer = ""
 
     def handle_endtag(self, tag):
         if tag == "title":
@@ -298,16 +311,23 @@ class _PageParser(HTMLParser):
                 self.tags.append(text)
             self._capturing_tag = False
             self._tag_buffer = ""
+        if tag == "span" and self._in_badge_label:
+            text = self._badge_buffer.strip()
+            self.badge = self._BADGE_LOOKUP.get(text.lower(), "") or self.badge
+            self._in_badge_label = False
+            self._badge_buffer = ""
 
     def handle_data(self, data):
         if self._in_title:
             self.title = data.strip()
         if self._capturing_tag:
             self._tag_buffer += data.strip()
+        if self._in_badge_label:
+            self._badge_buffer += data.strip()
 
 
 def fetch_book_info(url: str) -> dict:
-    result = {"title": "", "author": "", "tags": [], "cover_url": ""}
+    result = {"title": "", "author": "", "tags": [], "cover_url": "", "badge": ""}
     if not url.strip():
         return result
     try:
@@ -322,6 +342,7 @@ def fetch_book_info(url: str) -> dict:
         result["author"] = parser.author
         result["tags"] = parser.tags
         result["cover_url"] = parser.cover_url
+        result["badge"] = parser.badge
     except Exception:
         pass
     return result

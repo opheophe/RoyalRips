@@ -47,8 +47,12 @@ def save_settings(config):
 
 settings = load_settings()
 see_hidden = settings["Window"].get("see_hidden", "true") == "true"
+show_preview = settings["Window"].get("show_preview", "false") == "true"
 fetch_on_start = settings["Window"].get("fetch_on_start", "true") == "true"
 fetch_delay = int(settings["Window"].get("delay", "4000"))
+preview_width = int(settings["Window"].get("preview_width", "300"))
+preview_zoom = int(settings["Window"].get("preview_zoom", "0"))
+table_font_size = int(settings["Window"].get("table_font_size", "9"))
 cancel_flag = False
 session_fetched_books = set()
 get_list_times = []
@@ -134,6 +138,7 @@ def open_add_book(*, edit_book: Book | None = None):
     frame.columnconfigure(1, weight=1)
 
     cover_data = {"path": None, "raw_bytes": None}
+    _fetched_badge = [""]
 
     if is_edit and edit_book.has_cover and edit_book.cover_path.exists():
         cover_data["raw_bytes"] = edit_book.cover_path.read_bytes()
@@ -224,6 +229,8 @@ def open_add_book(*, edit_book: Book | None = None):
             author_var.set(info["author"])
         if info["tags"]:
             tags_var.set(", ".join(info["tags"]))
+        if info["badge"]:
+            _fetched_badge[0] = info["badge"]
         if info["cover_url"]:
             data = fetch_cover_image(info["cover_url"])
             if data:
@@ -256,13 +263,15 @@ def open_add_book(*, edit_book: Book | None = None):
                             chapters_found=edit_book.chapters_found,
                             fetch_active=fetch_active_var.get(),
                             complete=complete_var.get(),
-                            id=edit_book.id, created_at=edit_book.created_at)
+                            id=edit_book.id, created_at=edit_book.created_at,
+                            badge=_fetched_badge[0])
                 manager.update_book(book)
             else:
                 book = Book(url=url, title=title, author=author, tags=tags,
                             has_cover=cover_data["raw_bytes"] is not None,
                             fetch_active=fetch_active_var.get(),
-                            complete=complete_var.get())
+                            complete=complete_var.get(),
+                            badge=_fetched_badge[0])
                 manager.add_book(book)
             if cover_data["raw_bytes"]:
                 manager.save_cover(book.id, cover_data["raw_bytes"])
@@ -307,8 +316,8 @@ def refresh_book_list():
                 except ZeroDivisionError:
                     return 0
             books = sorted(books, key=ch_key, reverse=rev)
-        elif col == "latest":
-            books = sorted(books, key=lambda b: b.last_server_update, reverse=rev)
+        elif col == "badge":
+            books = sorted(books, key=lambda b: b.badge, reverse=rev)
     except Exception as e:
         with open("debug.log", "a") as f:
             f.write(f"sort error: {e}\n")
@@ -316,7 +325,7 @@ def refresh_book_list():
         chapters = f"{book.chapters_fetched} / {book.chapters_found}"
         if book.chapters_hidden:
             chapters += f" ({book.chapters_hidden})"
-        latest = book.last_server_update
+        badge_val = book.badge or ""
         tags = []
         if book.id in session_fetched_books:
             tags.append("session_fetched")
@@ -328,7 +337,7 @@ def refresh_book_list():
         else:
             img_kw = {}
         book_tree.insert("", "end", iid=book.id,
-                         values=(book.author, book.title, chapters, latest),
+                         values=(book.author, book.title, badge_val, chapters),
                          tags=tuple(tags) if tags else (),
                          **img_kw)
     for item_id in selected:
@@ -361,13 +370,13 @@ def _update_book_row(book):
     bch = f"{book.chapters_fetched} / {book.chapters_found}"
     if book.chapters_hidden:
         bch += f" ({book.chapters_hidden})"
-    latest = book.last_server_update
+    badge_val = book.badge or ""
     tags = []
     if book.id in session_fetched_books:
         tags.append("session_fetched")
     if not hasattr(book_tree, '_status_photos'):
         book_tree._status_photos = {}
-    kw = {"values": (book.author, book.title, bch, latest), "tags": tuple(tags) if tags else ()}
+    kw = {"values": (book.author, book.title, badge_val, bch), "tags": tuple(tags) if tags else ()}
     stitched = _stitch_status(book)
     if stitched:
         photo = ImageTk.PhotoImage(stitched)
@@ -423,6 +432,11 @@ def check_and_fetch(btn):
                         f.write(f"check_and_fetch phase1 update_book error: {e}\n")
                 _update_book_row(book)
             _update_last_server_update(book)
+            info = fetch_book_info(book.url)
+            if info.get("badge"):
+                book.badge = info["badge"]
+            if info.get("tags"):
+                book.tags = info["tags"]
             manager.update_book(book)
             _update_book_row(book)
             progress_var.set(i + 1)
@@ -669,6 +683,19 @@ def show_book_detail(book: Book | None):
     author_lbl.pack(anchor="w", pady=(0, 4))
     wrap_labels.append(author_lbl)
 
+    if book.badge:
+        import random as _random
+        STATUS_COLORS = {
+            "Completed": "#4caf50", "Ongoing": "#2196f3", "Hiatus": "#ff9800",
+            "Inactive": "#f44336", "Dropped": "#b71c1c", "Stub": "#9e9e9e",
+        }
+        _random.seed(book.badge)
+        sc = STATUS_COLORS.get(book.badge, f"#{_random.randint(0, 0xffffff):06x}")
+        _random.seed()
+        status_badge = tk.Label(info_frame, text=f" {book.badge} ", bg=sc, fg="white",
+                                font=("", 9, "bold"), padx=6, pady=1)
+        status_badge.pack(anchor="w", pady=(0, 4))
+
     if book.tags:
         bg = ttk.Style().lookup("TFrame", "background") or "#f0f0f0"
         tag_text = tk.Text(info_frame, wrap="word", borderwidth=0, highlightthickness=0,
@@ -690,19 +717,30 @@ def show_book_detail(book: Book | None):
     chapters_lbl.pack(anchor="w")
     wrap_labels.append(chapters_lbl)
 
-    emoji_font = ("Segoe UI Emoji", 11)
-    if book.complete:
-        lbl = ttk.Label(info_frame, text="\U0001f4d7  Complete", font=emoji_font)
-        lbl.pack(anchor="w")
-        wrap_labels.append(lbl)
-    if book.fetch_active:
-        lbl = ttk.Label(info_frame, text="\u2714  Fetch active", font=emoji_font)
-        lbl.pack(anchor="w")
-        wrap_labels.append(lbl)
-    if book.chapters_found > book.chapters_fetched:
-        lbl = ttk.Label(info_frame, text="\u274c  Unfetched", font=emoji_font)
-        lbl.pack(anchor="w")
-        wrap_labels.append(lbl)
+    if book.last_server_update:
+        latest_lbl = ttk.Label(info_frame, text=f"Latest: {book.last_server_update}")
+        latest_lbl.pack(anchor="w")
+        wrap_labels.append(latest_lbl)
+
+    if HAS_PIL:
+        imgs = _get_status_images()
+        status_photos = None
+        for show, img_key, text in [
+            (book.complete, "Complete", "Complete"),
+            (book.fetch_active, "Active", "Fetch active"),
+            (book.chapters_found > book.chapters_fetched, "Incomplete", "Unfetched"),
+        ]:
+            if show:
+                photo = ImageTk.PhotoImage(imgs[img_key])
+                if status_photos is None:
+                    status_photos = []
+                    detail_inner._status_photos = status_photos
+                status_photos.append(photo)
+                row = ttk.Frame(info_frame)
+                row.pack(anchor="w")
+                ttk.Label(row, image=photo).pack(side="left")
+                ttk.Label(row, text=text).pack(side="left", padx=(3, 0))
+                wrap_labels.append(row)
 
     root.after(10, lambda: set_wraplength(detail_inner.winfo_width() - 160))
     detail_inner.bind("<Configure>", lambda e: set_wraplength(e.width - 160), add="+")
@@ -1129,6 +1167,7 @@ def show_book_detail(book: Book | None):
 
     chapter_tree.bind("<Double-1>", lambda e: do_view_chapter())
     chapter_tree.bind("<Button-3>", do_chapter_context_menu)
+    chapter_tree.bind("<<TreeviewSelect>>", update_preview_pane)
     global menu_chapter_tree
     menu_chapter_tree = chapter_tree
     chapter_tree.do_rename = do_rename_chapter
@@ -1138,7 +1177,7 @@ def show_book_detail(book: Book | None):
 
     refresh_chapter_tree()
 
-    root.after_idle(lambda: paned.sashpos(0, max(200, split_pos)))
+    root.after_idle(lambda: paned.sashpos(0, max(200, split_preview if show_preview else split_pos)))
 
 
 def on_book_select(event):
@@ -1298,7 +1337,13 @@ def check_and_fetch_single(book_id):
     abort_btn["state"] = "normal"
     progress_bar.pack(side="left", fill="x", expand=True)
     eta_label.pack(side="left", padx=(8, 0))
+    progress_bar["maximum"] = 1
+    progress_var.set(0)
+    eta_label.configure(text="")
+    root.update_idletasks()
     try:
+        if cancel_flag:
+            return
         # get list
         stored_before = chapters_manager.get_chapters(book.id)
         count_before = len(stored_before)
@@ -1306,6 +1351,8 @@ def check_and_fetch_single(book_id):
         chapters = fetch_chapters(book.url)
         elapsed = time.time() - t0
         get_list_times.append(elapsed)
+        if cancel_flag:
+            return
         if chapters:
             chapters_manager.merge_chapters(book.id, chapters)
         stored = chapters_manager.get_chapters(book.id)
@@ -1315,6 +1362,15 @@ def check_and_fetch_single(book_id):
             book.chapters_found = sum(1 for ch in stored if not ch.hidden)
             book.modified_at = datetime.now(timezone.utc).isoformat()
         _update_last_server_update(book)
+        progress_var.set(1)
+        root.update_idletasks()
+        info = fetch_book_info(book.url)
+        if cancel_flag:
+            return
+        if info.get("badge"):
+            book.badge = info["badge"]
+        if info.get("tags"):
+            book.tags = info["tags"]
         book.modified_at = datetime.now(timezone.utc).isoformat()
         try:
             manager.update_book(book)
@@ -1324,7 +1380,10 @@ def check_and_fetch_single(book_id):
         _update_book_row(book)
         # fetch unfetched
         to_fetch = [(i, ch) for i, ch in enumerate(stored) if not ch.fetched]
-        if to_fetch:
+        if not to_fetch:
+            if cancel_flag:
+                return
+        else:
             progress_bar["maximum"] = len(to_fetch)
             progress_var.set(0)
             eta_label.configure(text="")
@@ -1352,6 +1411,8 @@ def check_and_fetch_single(book_id):
                 if idx < len(to_fetch) - 1 and not cancel_flag:
                     root.update()
                     time.sleep(fetch_delay / 1000)
+            if cancel_flag:
+                return
             chapters_manager.save_chapters(book.id, stored)
             generate_epub(book.id, stored, book, chapters_manager)
             book.modified_at = datetime.now(timezone.utc).isoformat()
@@ -1425,6 +1486,90 @@ def delete_all_chapters():
         show_book_detail(None)
 
 
+# ---------------------------------------------------------------------------
+# Preview pane helpers
+# ---------------------------------------------------------------------------
+
+def _strip_html(html):
+    text = re.sub(r'<br\s*/?>', '\n', html)
+    text = re.sub(r'</p>', '\n\n', text)
+    text = re.sub(r'<[^>]+>', '', text)
+    text = re.sub(r'&nbsp;', ' ', text)
+    text = re.sub(r'&amp;', '&', text)
+    text = re.sub(r'&lt;', '<', text)
+    text = re.sub(r'&gt;', '>', text)
+    text = re.sub(r'&quot;', '"', text)
+    text = re.sub(r'\n{3,}', '\n\n', text)
+    return text.strip()
+
+def _clear_preview():
+    if 'preview_text' in globals() and preview_text:
+        preview_text.configure(state="normal")
+        preview_text.delete("1.0", "end")
+        preview_text.configure(state="disabled")
+
+def update_preview_pane(event=None):
+    if not show_preview or not preview_text or not hasattr(preview_text, 'winfo_exists') or not preview_text.winfo_exists():
+        _clear_preview()
+        return
+    ct = menu_chapter_tree
+    if not ct or not ct.winfo_exists():
+        _clear_preview()
+        return
+    sel = ct.selection()
+    if len(sel) != 1:
+        _clear_preview()
+        return
+    bs = book_tree.selection()
+    if not bs:
+        _clear_preview()
+        return
+    book = manager.get_book(bs[0])
+    if not book:
+        _clear_preview()
+        return
+    url = sel[0]
+    path = chapters_manager.chapter_html_path(book.id, url)
+    if not path.exists():
+        _clear_preview()
+        return
+    try:
+        html = path.read_text(encoding="utf-8")
+    except Exception:
+        _clear_preview()
+        return
+    preview_text.configure(state="normal")
+    preview_text.delete("1.0", "end")
+    preview_text._preview_photos = []
+    img_re = re.compile(r'<img\s+[^>]*src="([^"]+)"[^>]*>', re.IGNORECASE)
+    pos = 0
+    for m in img_re.finditer(html):
+        segment = _strip_html(html[pos:m.start()])
+        if segment:
+            preview_text.insert("end", segment)
+        src = m.group(1)
+        img_path = BOOKS_DIR / book.id / src
+        if HAS_PIL and img_path.exists():
+            try:
+                img = Image.open(img_path)
+                mw = max(preview_text.winfo_width() - 20, 100)
+                if img.width > mw:
+                    ratio = mw / img.width
+                    img = img.resize((mw, max(int(img.height * ratio), 12)), Image.LANCZOS)
+                photo = ImageTk.PhotoImage(img)
+                preview_text._preview_photos.append(photo)
+                preview_text.image_create("end", image=photo)
+                preview_text.insert("end", "\n")
+            except Exception:
+                preview_text.insert("end", f"[{Path(src).name}]")
+        else:
+            preview_text.insert("end", f"[{Path(src).name}]")
+        pos = m.end()
+    segment = _strip_html(html[pos:])
+    if segment:
+        preview_text.insert("end", segment)
+    preview_text.configure(state="disabled")
+
 # Editor subprocess mode (one-file PyInstaller)
 if '--editor' in sys.argv or '--viewer' in sys.argv:
     import Editor as _editor_mod
@@ -1441,12 +1586,24 @@ if ico.exists():
     except Exception:
         pass
 style = ttk.Style()
-style.configure("Treeview", font=("Segoe UI Emoji", 9))
-style.configure("Treeview.Heading", font=("Segoe UI", 9))
+def _apply_table_font():
+    style.configure("Treeview", font=("Segoe UI Emoji", table_font_size))
+    style.configure("Treeview.Heading", font=("Segoe UI", table_font_size))
+
+_apply_table_font()
+
+def _adjust_table_font(delta):
+    global table_font_size
+    new_size = max(6, min(24, table_font_size + delta))
+    if new_size == table_font_size:
+        return
+    table_font_size = new_size
+    _apply_table_font()
 
 win_width = int(settings["Window"].get("width", 900))
 win_height = int(settings["Window"].get("height", 600))
 split_pos = int(settings["Window"].get("split", 500))
+split_preview = int(settings["Window"].get("split_preview", "500"))
 root.geometry(f"{win_width}x{win_height}")
 
 def on_close():
@@ -1455,6 +1612,15 @@ def on_close():
     settings["Window"]["width"] = parts[0]
     settings["Window"]["height"] = parts[1]
     save_split()
+    if show_preview and str(preview_frame._w) in paned.panes():
+        try:
+            idx = list(paned.panes()).index(str(preview_frame._w))
+            if idx > 0:
+                settings["Window"]["preview_width"] = str(paned.sashpos(idx - 1))
+        except Exception:
+            pass
+    settings["Window"]["preview_zoom"] = str(preview_zoom)
+    settings["Window"]["table_font_size"] = str(table_font_size)
     settings["Window"]["delay"] = str(fetch_delay)
     save_settings(settings)
     root.destroy()
@@ -1534,11 +1700,54 @@ def set_delay():
 def toggle_fetch_on_start():
     global fetch_on_start
     fetch_on_start = not fetch_on_start
-    settings_menu.entryconfig(2, label=f"Check and fetch on start: {'\u2714' if fetch_on_start else '\u2718'}")
+    settings_menu.entryconfig(5, label=f"Check and fetch on start: {'\u2714' if fetch_on_start else '\u2718'}")
     settings["Window"]["fetch_on_start"] = "true" if fetch_on_start else "false"
+
+def toggle_show_preview():
+    global show_preview, split_pos, split_preview
+    show_preview = not show_preview
+    label = f"Show Preview: {'\u2714' if show_preview else '\u2718'}"
+    settings_menu.entryconfig(1, label=label)
+    settings["Window"]["show_preview"] = "true" if show_preview else "false"
+
+    try:
+        current = paned.sashpos(0)
+        if current > 50:
+            if show_preview:
+                split_pos = current
+                settings["Window"]["split"] = str(current)
+                restore_val = split_preview
+            else:
+                split_preview = current
+                settings["Window"]["split_preview"] = str(current)
+                restore_val = split_pos
+        else:
+            restore_val = 500
+    except Exception:
+        restore_val = 500
+
+    if show_preview:
+        paned.tk.call(paned._w, "add", preview_frame._w, "-weight", 0)
+        paned.update_idletasks()
+        paned.sashpos(0, max(200, restore_val))
+        try:
+            idx = list(paned.panes()).index(str(preview_frame._w))
+            if idx > 0:
+                paned.sashpos(idx - 1, max(preview_width, 150))
+        except Exception:
+            pass
+    else:
+        paned.forget(preview_frame)
+        paned.sashpos(0, max(200, restore_val))
+
+    update_preview_pane()
 
 init_see_label = f"See hidden: {'\u2714' if see_hidden else '\u2718'}"
 settings_menu.add_command(label=init_see_label, command=toggle_see_hidden)
+init_preview_label = f"Show Preview: {'\u2714' if show_preview else '\u2718'}"
+settings_menu.add_command(label=init_preview_label, command=toggle_show_preview)
+settings_menu.add_command(label="Table Fontsize +", command=lambda: _adjust_table_font(1))
+settings_menu.add_command(label="Table Fontsize -", command=lambda: _adjust_table_font(-1))
 settings_menu.add_command(label="Delay...", command=set_delay)
 init_fetch_label = f"Check and fetch on start: {'\u2714' if fetch_on_start else '\u2718'}"
 settings_menu.add_command(label=init_fetch_label, command=toggle_fetch_on_start)
@@ -1576,7 +1785,7 @@ check_fetch_btn = ttk.Button(book_frame, text="Check and fetch", command=lambda:
 check_fetch_btn.pack(fill="x", pady=(0, 2))
 
 book_tree_box = ttk.Frame(book_frame)
-book_tree = ttk.Treeview(book_tree_box, columns=("author", "title", "chapters", "latest"), show="tree headings")
+book_tree = ttk.Treeview(book_tree_box, columns=("author", "title", "badge", "chapters"), show="tree headings")
 book_tree_sb = ttk.Scrollbar(book_tree_box, orient="vertical", command=book_tree.yview)
 book_tree.configure(yscrollcommand=book_tree_sb.set)
 book_tree_sb.pack(side="right", fill="y")
@@ -1585,13 +1794,13 @@ book_tree_box.pack(fill="both", expand=True)
 book_tree.heading("#0", text="")
 book_tree.heading("author", text="Author", command=lambda: _sort_toggle("author"))
 book_tree.heading("title", text="Title", command=lambda: _sort_toggle("title"))
+book_tree.heading("badge", text="Badge", command=lambda: _sort_toggle("badge"))
 book_tree.heading("chapters", text="Chapters", command=lambda: _sort_toggle("chapters"))
-book_tree.heading("latest", text="Latest", command=lambda: _sort_toggle("latest"))
 book_tree.column("#0", width=65, minwidth=65, stretch=False, anchor="center")
 book_tree.column("author", width=120)
 book_tree.column("title", width=200)
+book_tree.column("badge", width=90, stretch=False)
 book_tree.column("chapters", width=100, stretch=False)
-book_tree.column("latest", width=90, stretch=False)
 book_tree.tag_configure("session_fetched", background="#ffff99")
 book_tree.bind("<<TreeviewSelect>>", on_book_select)
 book_tree.bind("<Button-3>", do_book_context_menu)
@@ -1611,20 +1820,83 @@ paned.tk.call(paned._w, "add", detail_frame._w, "-weight", 1)
 detail_inner = ttk.Frame(detail_frame, padding=8)
 detail_inner.pack(fill="both", expand=True)
 
-root.after(100, lambda: paned.sashpos(0, max(200, split_pos)))
+# Preview pane (rightmost)
+preview_frame = ttk.Frame(paned)
+preview_inner = ttk.Frame(preview_frame, padding=8)
+preview_inner.pack(fill="both", expand=True)
+preview_header_frame = ttk.Frame(preview_inner)
+preview_header_frame.pack(fill="x")
+ttk.Label(preview_header_frame, text="Preview", font=("", 10, "bold")).pack(side="left")
+PREVIEW_ZOOM_MIN, PREVIEW_ZOOM_MAX = -5, 10
+preview_zoom_label = ttk.Label(preview_header_frame, text="", width=5, anchor="center")
+preview_zoom_label.pack(side="right")
+preview_zoom_in_btn = ttk.Button(preview_header_frame, text="+", width=3, command=lambda: _preview_zoom_step(1))
+preview_zoom_in_btn.pack(side="right", padx=1)
+preview_zoom_out_btn = ttk.Button(preview_header_frame, text="\u2212", width=3, command=lambda: _preview_zoom_step(-1))
+preview_zoom_out_btn.pack(side="right", padx=1)
+
+preview_text_frame = ttk.Frame(preview_inner)
+preview_text_frame.pack(fill="both", expand=True)
+preview_text = tk.Text(preview_text_frame, wrap="word", state="disabled", font=("Segoe UI", 10))
+preview_sb = ttk.Scrollbar(preview_text_frame, orient="vertical", command=preview_text.yview)
+preview_text.configure(yscrollcommand=preview_sb.set)
+preview_sb.pack(side="right", fill="y")
+preview_text.pack(side="left", fill="both", expand=True)
+
+def _preview_apply_zoom():
+    size = 10 + preview_zoom
+    preview_text.configure(font=("Segoe UI", size))
+    pct = (10 + preview_zoom) * 10
+    preview_zoom_label.configure(text=f"{pct}%")
+    preview_zoom_out_btn.configure(state="disabled" if preview_zoom == PREVIEW_ZOOM_MIN else "normal")
+    preview_zoom_in_btn.configure(state="disabled" if preview_zoom == PREVIEW_ZOOM_MAX else "normal")
+
+def _preview_zoom_step(direction):
+    global preview_zoom
+    new_zoom = max(PREVIEW_ZOOM_MIN, min(PREVIEW_ZOOM_MAX, preview_zoom + direction))
+    if new_zoom == preview_zoom:
+        return
+    preview_zoom = new_zoom
+    _preview_apply_zoom()
+
+_preview_apply_zoom()
+
+def _preview_zoom_wheel(event):
+    if event.state & 0x4:
+        _preview_zoom_step(1 if event.delta > 0 else -1)
+        return "break"
+
+preview_text.bind("<Control-MouseWheel>", _preview_zoom_wheel)
+preview_text.bind("<Control-plus>", lambda e: (_preview_zoom_step(1), "break")[1])
+preview_text.bind("<Control-KP_Add>", lambda e: (_preview_zoom_step(1), "break")[1])
+preview_text.bind("<Control-minus>", lambda e: (_preview_zoom_step(-1), "break")[1])
+preview_text.bind("<Control-KP_Subtract>", lambda e: (_preview_zoom_step(-1), "break")[1])
+if show_preview:
+    paned.tk.call(paned._w, "add", preview_frame._w, "-weight", 0)
+
+root.after(100, lambda: paned.sashpos(0, max(200, split_preview if show_preview else split_pos)))
 
 def save_split(event=None):
     try:
         pos = paned.sashpos(0)
         if pos > 50:
-            settings["Window"]["split"] = str(pos)
+            key = "split_preview" if (show_preview and str(preview_frame._w) in paned.panes()) else "split"
+            settings["Window"][key] = str(pos)
     except Exception:
         pass
 
 def _set_initial_sash(event=None):
     root.unbind("<Map>")
     root.update_idletasks()
-    paned.sashpos(0, max(200, split_pos))
+    init_val = split_preview if show_preview else split_pos
+    paned.sashpos(0, max(200, init_val))
+    if show_preview and str(preview_frame._w) in paned.panes():
+        try:
+            idx = list(paned.panes()).index(str(preview_frame._w))
+            if idx > 0:
+                paned.sashpos(idx - 1, max(preview_width, 150))
+        except Exception:
+            pass
 
 root.bind("<Map>", _set_initial_sash)
 
