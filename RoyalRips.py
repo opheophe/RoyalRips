@@ -1698,10 +1698,152 @@ def update_preview_pane(event=None):
         preview_text.insert("end", segment)
     preview_text.configure(state="disabled")
 
-# Editor subprocess mode (one-file PyInstaller)
-if '--editor' in sys.argv or '--viewer' in sys.argv:
-    import Editor as _editor_mod
-    _editor_mod.main()
+def run_headless_update(do_beep=False):
+    global fetch_delay
+    print("=" * 60)
+    print("  RoyalRips Headless Update")
+    print("=" * 60)
+    books = [b for b in manager.all_books() if b.status == "Active"]
+    print(f"\nBooks to check: {len(books)}")
+    if not books:
+        print("Nothing to do.")
+        return
+
+    # Phase 1: get chapter list for each book
+    print("\n--- Phase 1: Checking books ---")
+    for i, book in enumerate(books):
+        print(f"[{i+1}/{len(books)}] {book.title}")
+        stored_before = chapters_manager.get_chapters(book.id)
+        count_before = len(stored_before)
+        try:
+            chapters = fetch_chapters(book.url)
+        except Exception as e:
+            print(f"  SKIP - fetch failed: {e}")
+            continue
+        if chapters:
+            chapters_manager.merge_chapters(book.id, chapters)
+        stored = chapters_manager.get_chapters(book.id)
+        if len(stored) > count_before:
+            new_count = len(stored) - count_before
+            print(f"  {new_count} new chapter(s) found")
+            book.chapters_hidden = sum(1 for ch in stored if ch.hidden)
+            book.chapters_fetched = sum(1 for ch in stored if ch.fetched and not ch.hidden)
+            book.chapters_found = sum(1 for ch in stored if not ch.hidden)
+            book.modified_at = datetime.now(timezone.utc).isoformat()
+            try:
+                manager.update_book(book)
+            except RuntimeError as e:
+                print(f"  Error saving book: {e}")
+        _update_last_server_update(book)
+        try:
+            info = fetch_book_info(book.url)
+            if info.get("badge"):
+                book.badge = info["badge"]
+            if info.get("tags"):
+                book.tags = info["tags"]
+            manager.update_book(book)
+        except Exception as e:
+            print(f"  Error fetching book info: {e}")
+        if i < len(books) - 1:
+            time.sleep(fetch_delay / 1000)
+
+    # Phase 2: fetch all unfetched chapters
+    print("\n--- Phase 2: Fetching chapters ---")
+    all_to_fetch = []
+    book_chapters = {}
+    for book in books:
+        stored = chapters_manager.get_chapters(book.id)
+        book_chapters[book.id] = stored
+        for ch in stored:
+            if not ch.fetched:
+                all_to_fetch.append((book, ch))
+    if not all_to_fetch:
+        print("All chapters already fetched.")
+    else:
+        print(f"Chapters to fetch: {len(all_to_fetch)}")
+        books_with_fetches = set()
+        fetch_times = []
+        for idx, (book, ch) in enumerate(all_to_fetch):
+            print(f"  [{idx+1}/{len(all_to_fetch)}] {ch.name}", end="", flush=True)
+            t0 = time.time()
+            try:
+                result = epub_fetch_chapter(ch.url, book.id, ch.url, chapters_manager)
+            except Exception as e:
+                print(f" - ERROR: {e}")
+                continue
+            elapsed = time.time() - t0
+            fetch_times.append(elapsed)
+            if result is not None:
+                stored = book_chapters[book.id]
+                for sc in stored:
+                    if sc.url == ch.url:
+                        sc.fetched = True
+                        break
+                book.chapters_fetched = sum(1 for c in stored if c.fetched and not c.hidden)
+                book.chapters_found = sum(1 for c in stored if not c.hidden)
+                book.chapters_hidden = sum(1 for c in stored if c.hidden)
+                books_with_fetches.add(book.id)
+                print(f" - OK ({elapsed:.1f}s)", end="")
+            else:
+                print(f" - FAILED", end="")
+            remaining = len(all_to_fetch) - (idx + 1)
+            if fetch_times:
+                avg = sum(fetch_times) / len(fetch_times)
+                eta = remaining * (avg + fetch_delay / 1000)
+                print(f", ETA: {_format_eta(eta)}")
+            else:
+                print()
+            if idx < len(all_to_fetch) - 1:
+                time.sleep(fetch_delay / 1000)
+
+        # Save and generate epubs
+        print("\n--- Saving and generating epubs ---")
+        for book in books:
+            if book.id in books_with_fetches:
+                stored = book_chapters[book.id]
+                chapters_manager.save_chapters(book.id, stored)
+                try:
+                    epub_path = generate_epub(book.id, stored, book, chapters_manager)
+                    if epub_path:
+                        print(f"  {book.title} - EPUB generated")
+                    else:
+                        print(f"  {book.title} - EPUB skipped (missing dependencies)")
+                except Exception as e:
+                    print(f"  {book.title} - EPUB error: {e}")
+                book.modified_at = datetime.now(timezone.utc).isoformat()
+                try:
+                    manager.update_book(book)
+                except RuntimeError as e:
+                    print(f"  Error saving book: {e}")
+            else:
+                print(f"  {book.title} - no new chapters")
+
+    print("\n" + "=" * 60)
+    print("  Update complete")
+    print("=" * 60)
+    if do_beep:
+        winsound.PlaySound(str(BASE_DIR / "success_longer.wav"), winsound.SND_ASYNC)
+
+
+if len(sys.argv) > 1 and '--update' in sys.argv:
+    custom_delay = fetch_delay
+    do_beep = False
+    arg_i = 1
+    while arg_i < len(sys.argv):
+        arg = sys.argv[arg_i]
+        if arg == '--delay' and arg_i + 1 < len(sys.argv):
+            try:
+                custom_delay = int(sys.argv[arg_i + 1])
+                arg_i += 1
+            except ValueError:
+                pass
+        elif arg == '--beep':
+            do_beep = True
+        arg_i += 1
+    old_delay = fetch_delay
+    fetch_delay = custom_delay
+    run_headless_update(do_beep=do_beep)
+    fetch_delay = old_delay
     sys.exit(0)
 
 
@@ -1831,6 +1973,20 @@ def set_delay():
     ttk.Button(win, text="OK", command=save).pack(pady=4)
     win.bind("<Return>", lambda e: save())
 
+
+def show_parameters():
+    msg = (
+        "RoyalRips Command Line Parameters\n\n"
+        "  --update        Run headless update and exit\n"
+        "  --delay <ms>    Override fetch delay (msec)\n"
+        "  --beep          Play sound when update completes\n\n"
+        "Examples:\n"
+        "  RoyalRips.exe --update\n"
+        "  RoyalRips.exe --update --delay 1000 --beep"
+    )
+    messagebox.showinfo("Parameters", msg, parent=root)
+
+
 def toggle_fetch_on_start():
     global fetch_on_start
     fetch_on_start = not fetch_on_start
@@ -1889,7 +2045,9 @@ settings_menu.add_command(label=init_fetch_label, command=toggle_fetch_on_start)
 about_menu = tk.Menu(menubar, tearoff=0)
 about_menu.add_command(label="GitHub", command=lambda: webbrowser.open("https://github.com/opheophe/RoyalRips"))
 about_menu.add_command(label="Open Folder", command=lambda: os.startfile(PROGRAM_DIR))
-menubar.add_cascade(label="About", menu=about_menu)
+about_menu.add_separator()
+about_menu.add_command(label="Parameters", command=show_parameters)
+menubar.add_cascade(label="Info", menu=about_menu)
 
 paned = ttk.PanedWindow(root, orient="horizontal")
 paned.pack(fill="both", expand=True, padx=4, pady=4)
