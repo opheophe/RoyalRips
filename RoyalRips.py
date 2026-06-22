@@ -1172,8 +1172,6 @@ def show_book_detail(book: Book | None):
 
     refresh_chapter_tree()
 
-    root.after_idle(lambda: paned.sashpos(0, max(200, split_preview if show_preview else split_pos)))
-
 
 def on_book_select(event):
     selection = book_tree.selection()
@@ -1727,6 +1725,9 @@ def _apply_table_font():
 
 _apply_table_font()
 
+win_width = int(settings["Window"].get("width", 1500))
+win_height = int(settings["Window"].get("height", 560))
+
 def _adjust_table_font(delta):
     global table_font_size
     new_size = max(6, min(24, table_font_size + delta))
@@ -1735,8 +1736,6 @@ def _adjust_table_font(delta):
     table_font_size = new_size
     _apply_table_font()
 
-    win_width = int(settings["Window"].get("width", 1500))
-    win_height = int(settings["Window"].get("height", 560))
 split_pos = int(settings["Window"].get("split", 500))
 split_preview = int(settings["Window"].get("split_preview", "500"))
 root.geometry(f"{win_width}x{win_height}")
