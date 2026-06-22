@@ -4,7 +4,6 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from html.parser import HTMLParser
 from urllib.request import urlopen, Request
-from uuid import uuid4
 from pathlib import Path
 import html
 import os
@@ -31,9 +30,10 @@ class Book:
     fetch_active: bool = True
     complete: bool = False
     has_cover: bool = False
-    id: str = field(default_factory=lambda: uuid4().hex[:12])
+    id: str = field(default_factory=lambda: datetime.now().strftime("%Y%m%d%H%M%S") + f"{datetime.now().microsecond // 1000:03d}")
     created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     modified_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    last_server_update: str = ""
 
     @property
     def cover_path(self) -> Path:
@@ -47,6 +47,7 @@ class Chapter:
     url: str
     hidden: bool = False
     fetched: bool = False
+    tag: str = ""
 
 
 class ChaptersManager:
@@ -78,6 +79,7 @@ class ChaptersManager:
                 url=ch.get("url", ""),
                 hidden=ch.get("hidden", "false") == "true",
                 fetched=ch.get("fetched", "false") == "true",
+                tag=ch.get("tag", ""),
             )
             for ch in tree.getroot().findall("chapter")
         ]
@@ -90,6 +92,8 @@ class ChaptersManager:
                 ch_elem.set("hidden", "true")
             if ch.fetched:
                 ch_elem.set("fetched", "true")
+            if ch.tag:
+                ch_elem.set("tag", ch.tag)
         tree = ET.ElementTree(root)
         self._save_tree(book_id, tree)
 
@@ -182,6 +186,7 @@ class BooksManager:
         ET.SubElement(e, "has_cover").text = str(book.has_cover).lower()
         ET.SubElement(e, "fetch_active").text = str(book.fetch_active).lower()
         ET.SubElement(e, "complete").text = str(book.complete).lower()
+        ET.SubElement(e, "last_server_update").text = book.last_server_update
         return e
 
     def _element_to_book(self, e: ET.Element) -> Book:
@@ -197,6 +202,7 @@ class BooksManager:
             has_cover=e.findtext("has_cover", "false") == "true",
             fetch_active=e.findtext("fetch_active", "true") == "true",
             complete=e.findtext("complete", "false") == "true",
+            last_server_update=e.findtext("last_server_update", ""),
         )
 
     def all_books(self) -> list[Book]:

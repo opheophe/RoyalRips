@@ -9,6 +9,7 @@ from tkinter import ttk, messagebox, filedialog
 from pathlib import Path
 from datetime import datetime, timezone
 import time
+import shutil
 import difflib
 import winsound
 from Books import BooksManager, Book, Chapter, fetch_book_info, fetch_cover_image, fetch_chapters, ChaptersManager, BOOKS_DIR
@@ -53,6 +54,8 @@ session_fetched_books = set()
 get_list_times = []
 fetch_times = []
 menu_chapter_tree = None
+_sort_col = "author"
+_sort_rev = False
 SYM_COMPLETE = "\u2714"
 SYM_ACTIVE = "\u25cf"
 SYM_UNFETCHED = "\u274c"
@@ -89,8 +92,6 @@ def _stitch_status(book):
         parts.append(imgs["Active"])
     if book.chapters_found > book.chapters_fetched:
         parts.append(imgs["Incomplete"])
-    elif book.chapters_found > 0 and book.chapters_fetched == book.chapters_found:
-        parts.append(imgs["Fetched"])
     if not parts:
         return None
     w = sum(img.width for img in parts)
@@ -292,16 +293,30 @@ def refresh_book_list():
         book_tree._status_photos = {}
     else:
         book_tree._status_photos.clear()
+    col = _sort_col
+    rev = _sort_rev
     try:
-        books = sorted(books, key=lambda b: (b.author.lower(), b.title.lower()))
+        if col == "author":
+            books = sorted(books, key=lambda b: b.author.lower(), reverse=rev)
+        elif col == "title":
+            books = sorted(books, key=lambda b: b.title.lower(), reverse=rev)
+        elif col == "chapters":
+            def ch_key(b):
+                try:
+                    return b.chapters_fetched / max(b.chapters_found, 1)
+                except ZeroDivisionError:
+                    return 0
+            books = sorted(books, key=ch_key, reverse=rev)
+        elif col == "latest":
+            books = sorted(books, key=lambda b: b.last_server_update, reverse=rev)
     except Exception as e:
         with open("debug.log", "a") as f:
             f.write(f"sort error: {e}\n")
-        books = []
     for book in books:
         chapters = f"{book.chapters_fetched} / {book.chapters_found}"
         if book.chapters_hidden:
             chapters += f" ({book.chapters_hidden})"
+        latest = book.last_server_update
         tags = []
         if book.id in session_fetched_books:
             tags.append("session_fetched")
@@ -313,7 +328,7 @@ def refresh_book_list():
         else:
             img_kw = {}
         book_tree.insert("", "end", iid=book.id,
-                         values=(book.author, book.title, chapters),
+                         values=(book.author, book.title, chapters, latest),
                          tags=tuple(tags) if tags else (),
                          **img_kw)
     for item_id in selected:
@@ -324,6 +339,12 @@ def refresh_book_list():
         book_tree.selection_set(first)
         book_tree.focus(first)
         book_tree.see(first)
+
+
+def _update_last_server_update(book):
+    stored = chapters_manager.get_chapters(book.id)
+    dates = [ch.date for ch in stored if ch.date]
+    book.last_server_update = max(dates) if dates else ""
 
 
 def _format_eta(seconds: float) -> str:
@@ -340,12 +361,13 @@ def _update_book_row(book):
     bch = f"{book.chapters_fetched} / {book.chapters_found}"
     if book.chapters_hidden:
         bch += f" ({book.chapters_hidden})"
+    latest = book.last_server_update
     tags = []
     if book.id in session_fetched_books:
         tags.append("session_fetched")
     if not hasattr(book_tree, '_status_photos'):
         book_tree._status_photos = {}
-    kw = {"values": (book.author, book.title, bch), "tags": tuple(tags) if tags else ()}
+    kw = {"values": (book.author, book.title, bch, latest), "tags": tuple(tags) if tags else ()}
     stitched = _stitch_status(book)
     if stitched:
         photo = ImageTk.PhotoImage(stitched)
@@ -400,6 +422,9 @@ def check_and_fetch(btn):
                     with open("debug.log", "a") as f:
                         f.write(f"check_and_fetch phase1 update_book error: {e}\n")
                 _update_book_row(book)
+            _update_last_server_update(book)
+            manager.update_book(book)
+            _update_book_row(book)
             progress_var.set(i + 1)
             remaining = len(books) - (i + 1)
             avg = sum(get_list_times) / len(get_list_times) if get_list_times else 0
@@ -704,6 +729,7 @@ def show_book_detail(book: Book | None):
         book.chapters_hidden = sum(1 for ch in stored if ch.hidden)
         book.chapters_fetched = sum(1 for ch in stored if ch.fetched and not ch.hidden)
         book.chapters_found = sum(1 for ch in stored if not ch.hidden)
+        _update_last_server_update(book)
         book.modified_at = datetime.now(timezone.utc).isoformat()
         try:
             manager.update_book(book)
@@ -732,7 +758,7 @@ def show_book_detail(book: Book | None):
             stitched = _stitch_chapter_status(ch)
             photo = ImageTk.PhotoImage(stitched)
             chapter_tree._status_photos[ch.url] = photo
-            chapter_tree.insert("", "end", iid=ch.url, image=photo, values=(ch.name, ch.date), tags=tags)
+            chapter_tree.insert("", "end", iid=ch.url, image=photo, values=(ch.name, ch.tag, ch.date), tags=tags)
 
     def do_hide():
         chapter_sel = chapter_tree.selection()
@@ -781,22 +807,41 @@ def show_book_detail(book: Book | None):
 
     def do_fetch_all():
         stored = chapters_manager.get_chapters(book.id)
-        to_fetch = [(i, ch) for i, ch in enumerate(stored) if not ch.fetched]
+        sel_urls = chapter_tree.selection()
+        if sel_urls:
+            to_fetch = [(i, ch) for i, ch in enumerate(stored) if ch.url in sel_urls]
+        else:
+            to_fetch = [(i, ch) for i, ch in enumerate(stored)]
         if not to_fetch:
             return
-        global cancel_flag
+        global cancel_flag, fetch_times
         cancel_flag = False
         progress_bar["maximum"] = len(to_fetch)
         progress_var.set(0)
         progress_bar.pack(side="left", fill="x", expand=True)
+        eta_label.pack(side="left", padx=(8, 0))
+        eta_label.configure(text="")
         abort_btn["state"] = "normal"
         for idx, (list_idx, ch) in enumerate(to_fetch):
             if cancel_flag:
                 break
-            result = epub_fetch_chapter(ch.url, book.id, ch.url, chapters_manager)
-            if result is not None:
+            t0 = time.time()
+            new_html = epub_fetch_chapter(ch.url, book.id, ch.url, chapters_manager)
+            elapsed = time.time() - t0
+            fetch_times.append(elapsed)
+            if new_html is None:
+                continue
+            if ch.fetched:
+                old_html = chapters_manager.load_chapter_html(book.id, ch.url)
+                if normalize_html(old_html or "") != new_html:
+                    show_update_dialog(book.id, ch, list_idx, old_html or "", new_html, stored, ch.url)
+            else:
                 stored[list_idx].fetched = True
             progress_var.set(idx + 1)
+            remaining = len(to_fetch) - (idx + 1)
+            avg = sum(fetch_times) / len(fetch_times) if fetch_times else 0
+            eta = remaining * (avg + fetch_delay / 1000)
+            eta_label.configure(text=_format_eta(eta))
             root.update_idletasks()
             if idx < len(to_fetch) - 1 and not cancel_flag:
                 root.update()
@@ -813,38 +858,8 @@ def show_book_detail(book: Book | None):
             with open("debug.log", "a") as f:
                 f.write(f"do_fetch_all update_book error: {e}\n")
         progress_bar.pack_forget()
+        eta_label.pack_forget()
         abort_btn["state"] = "disabled"
-        refresh_chapter_tree()
-        _update_book_row(book)
-
-    def do_update_selected():
-        selected_urls = chapter_tree.selection()
-        if not selected_urls:
-            return
-        stored = chapters_manager.get_chapters(book.id)
-        for url in selected_urls:
-            matches = [(i, ch) for i, ch in enumerate(stored) if ch.url == url]
-            if not matches:
-                continue
-            list_idx, ch = matches[0]
-            new_html = epub_fetch_chapter(ch.url, book.id, ch.url, chapters_manager)
-            if new_html is None:
-                continue
-            old_html = chapters_manager.load_chapter_html(book.id, ch.url)
-            if normalize_html(old_html or "") == new_html:
-                continue
-            ch.fetched = True
-            show_update_dialog(book.id, ch, list_idx, old_html or "", new_html, stored, ch.url)
-        ep_path = generate_epub(book.id, stored, book, chapters_manager)
-        book.chapters_fetched = sum(1 for ch in stored if ch.fetched and not ch.hidden)
-        book.chapters_found = sum(1 for ch in stored if not ch.hidden)
-        book.chapters_hidden = sum(1 for ch in stored if ch.hidden)
-        book.modified_at = datetime.now(timezone.utc).isoformat()
-        try:
-            manager.update_book(book)
-        except RuntimeError as e:
-            with open("debug.log", "a") as f:
-                f.write(f"do_update_selected update_book error: {e}\n")
         refresh_chapter_tree()
         _update_book_row(book)
 
@@ -899,14 +914,47 @@ def show_book_detail(book: Book | None):
 
     ttk.Button(btn_frame, text="Open Epub", command=do_open_epub).pack(side="left", padx=2)
     ttk.Button(btn_frame, text="Get list", command=do_get_list).pack(side="left", padx=2)
-    ttk.Button(btn_frame, text="Fetch", command=do_fetch_all).pack(side="left", padx=2)
-    ttk.Button(btn_frame, text="Update selected", command=do_update_selected).pack(side="left", padx=2)
+    ttk.Button(btn_frame, text="(Re)fetch", command=do_fetch_all).pack(side="left", padx=2)
     ttk.Button(btn_frame, text="\u2191", command=do_move_up, width=3).pack(side="left", padx=1)
     ttk.Button(btn_frame, text="\u2193", command=do_move_down, width=3).pack(side="left", padx=1)
     ttk.Button(btn_frame, text="Hide", command=do_hide).pack(side="left", padx=2)
 
+    def do_tag_chapter():
+        selected = chapter_tree.selection()
+        if not selected:
+            return
+        stored = chapters_manager.get_chapters(book.id)
+        url_to_ch = {ch.url: ch for ch in stored}
+        first = url_to_ch.get(selected[0])
+        existing_tag = first.tag if first else ""
+        win = tk.Toplevel(root)
+        win.title("Tag chapter")
+        win.transient(root)
+        win.grab_set()
+        r_x, r_w, r_h = root.winfo_x(), root.winfo_width(), root.winfo_height()
+        win.geometry(f"+{r_x + (r_w - 300)//2}+{root.winfo_y() + (r_h - 100)//2}")
+        ttk.Label(win, text="Tag:").pack(pady=(10, 0))
+        var = tk.StringVar(value=existing_tag)
+        entry = ttk.Entry(win, textvariable=var, width=50)
+        entry.pack(pady=4, padx=10)
+        entry.select_range(0, "end")
+        entry.focus()
+        def save():
+            tag = var.get().strip()
+            for url in selected:
+                ch = url_to_ch.get(url)
+                if ch:
+                    ch.tag = tag
+            chapters_manager.save_chapters(book.id, stored)
+            refresh_chapter_tree()
+            win.destroy()
+        ttk.Button(win, text="OK", command=save).pack(pady=4)
+        win.bind("<Return>", lambda e: save())
+
+    ttk.Button(btn_frame, text="Tag", command=do_tag_chapter).pack(side="left", padx=2)
+
     chapter_tree_box = ttk.Frame(detail_inner)
-    chapter_tree = ttk.Treeview(chapter_tree_box, columns=("title", "date"), show="tree headings", height=8)
+    chapter_tree = ttk.Treeview(chapter_tree_box, columns=("title", "tag", "date"), show="tree headings", height=8)
     chapter_tree_sb = ttk.Scrollbar(chapter_tree_box, orient="vertical", command=chapter_tree.yview)
     chapter_tree.configure(yscrollcommand=chapter_tree_sb.set)
     chapter_tree_sb.pack(side="right", fill="y")
@@ -914,9 +962,11 @@ def show_book_detail(book: Book | None):
     chapter_tree_box.grid(row=3, column=0, columnspan=2, sticky="nsew", pady=(4, 0))
     chapter_tree.heading("#0", text="")
     chapter_tree.heading("title", text="Title")
+    chapter_tree.heading("tag", text="Tag")
     chapter_tree.heading("date", text="Date Posted")
     chapter_tree.column("#0", width=60, minwidth=55, stretch=False, anchor="center")
-    chapter_tree.column("title", width=350)
+    chapter_tree.column("title", width=320)
+    chapter_tree.column("tag", width=80, stretch=False)
     chapter_tree.column("date", width=120, stretch=False)
     if not hasattr(chapter_tree, '_status_photos'):
         chapter_tree._status_photos = {}
@@ -926,7 +976,8 @@ def show_book_detail(book: Book | None):
         item = chapter_tree.identify_row(event.y)
         if not item:
             return
-        chapter_tree.selection_set(item)
+        if item not in chapter_tree.selection():
+            chapter_tree.selection_set(item)
         stored = chapters_manager.get_chapters(book.id)
         url_to_ch = {ch.url: ch for ch in stored}
         ch = url_to_ch.get(item)
@@ -936,7 +987,8 @@ def show_book_detail(book: Book | None):
         menu.add_command(label="\u2193", command=do_move_down)
         menu.add_separator()
         menu.add_command(label=f"Set {'visible' if is_hidden else 'hidden'}", command=do_hide)
-        menu.add_command(label="Update", command=do_update_selected)
+        menu.add_command(label="(Re)fetch", command=do_fetch_all)
+        menu.add_command(label="Tag", command=do_tag_chapter)
         menu.add_command(label="Rename", command=do_rename_chapter)
         menu.add_command(label="View", command=do_view_chapter)
         menu.add_command(label="Edit", command=do_edit_chapter)
@@ -974,6 +1026,9 @@ def show_book_detail(book: Book | None):
     def do_rename_chapter():
         selected = chapter_tree.selection()
         if not selected:
+            return
+        if len(selected) > 1:
+            messagebox.showwarning("Multiple Selection", "Only one chapter can be renamed at a time.", parent=root)
             return
         url = selected[0]
         stored = chapters_manager.get_chapters(book.id)
@@ -1024,6 +1079,9 @@ def show_book_detail(book: Book | None):
         selected = chapter_tree.selection()
         if not selected:
             return
+        if len(selected) > 1:
+            messagebox.showwarning("Multiple Selection", "Only one chapter can be edited at a time.", parent=root)
+            return
         url = selected[0]
         stored = chapters_manager.get_chapters(book.id)
         for ch in stored:
@@ -1046,6 +1104,9 @@ def show_book_detail(book: Book | None):
     def do_view_chapter():
         selected = chapter_tree.selection()
         if not selected:
+            return
+        if len(selected) > 1:
+            messagebox.showwarning("Multiple Selection", "Only one chapter can be viewed at a time.", parent=root)
             return
         url = selected[0]
         stored = chapters_manager.get_chapters(book.id)
@@ -1071,6 +1132,7 @@ def show_book_detail(book: Book | None):
     global menu_chapter_tree
     menu_chapter_tree = chapter_tree
     chapter_tree.do_rename = do_rename_chapter
+    chapter_tree.do_tag_chapter = do_tag_chapter
     chapter_tree.do_edit = do_edit_chapter
     chapter_tree.do_delete_chapters = do_delete_chapters
 
@@ -1094,9 +1156,61 @@ def open_edit_book():
     if not selection:
         messagebox.showinfo("No Selection", "Select a book in the list first.")
         return
+    if len(selection) > 1:
+        messagebox.showwarning("Multiple Selection", "Only one book can be edited at a time.")
+        return
     book = manager.get_book(selection[0])
     if book:
         open_add_book(edit_book=book)
+
+
+def clone_book(book_id=None):
+    if book_id is None:
+        sel = book_tree.selection()
+        if not sel:
+            messagebox.showinfo("No Selection", "Select a book first.")
+            return
+        book_id = sel[0]
+    src = manager.get_book(book_id)
+    if not src:
+        return
+    if not messagebox.askyesno("Confirm", f"Clone book '{src.title}'?"):
+        return
+    dst = Book(
+        url=src.url, title=src.title, author=src.author,
+        tags=list(src.tags), fetch_active=src.fetch_active, complete=src.complete,
+        has_cover=src.has_cover, chapters_fetched=src.chapters_fetched,
+        chapters_found=src.chapters_found, chapters_hidden=src.chapters_hidden,
+    )
+    manager.add_book(dst)
+    src_dir = BOOKS_DIR / src.id
+    dst_dir = BOOKS_DIR / dst.id
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    chapters = chapters_manager.get_chapters(src.id)
+    chapters_manager.save_chapters(dst.id, chapters)
+    src_html_dir = chapters_manager.chapter_html_dir(src.id)
+    if src_html_dir.exists():
+        dst_html_dir = chapters_manager.chapter_html_dir(dst.id)
+        dst_html_dir.mkdir(parents=True, exist_ok=True)
+        for f in src_html_dir.iterdir():
+            if f.is_file():
+                shutil.copy2(f, dst_html_dir / f.name)
+    src_img_dir = chapters_manager.image_dir(src.id)
+    if src_img_dir.exists():
+        dst_img_dir = chapters_manager.image_dir(dst.id)
+        dst_img_dir.mkdir(parents=True, exist_ok=True)
+        for f in src_img_dir.iterdir():
+            if f.is_file():
+                shutil.copy2(f, dst_img_dir / f.name)
+    cover = BOOKS_DIR / src.id / "cover.jpg"
+    if cover.exists():
+        shutil.copy2(cover, BOOKS_DIR / dst.id / "cover.jpg")
+    refresh_book_list()
+    if book_tree.exists(dst.id):
+        book_tree.selection_set(dst.id)
+        book_tree.focus(dst.id)
+        book_tree.see(dst.id)
+        show_book_detail(dst)
 
 
 def delete_books(book_ids=None):
@@ -1122,27 +1236,54 @@ def delete_books(book_ids=None):
         show_book_detail(None)
 
 
+def check_and_fetch_selected():
+    selected = book_tree.selection()
+    if not selected:
+        return
+    for book_id in selected:
+        check_and_fetch_single(book_id)
+
+
+def toggle_multi_flag(flag):
+    selected = book_tree.selection()
+    for book_id in selected:
+        toggle_book_flag(book_id, flag)
+
+
 def do_book_context_menu(event):
     item = book_tree.identify_row(event.y)
     if not item:
         return
-    book_tree.selection_set(item)
+    if item not in book_tree.selection():
+        book_tree.selection_set(item)
+    selected = book_tree.selection()
     menu = tk.Menu(root, tearoff=0)
-    book_id = item
-    book = manager.get_book(book_id)
-    if not book:
-        return
-    menu.add_command(label="Check and fetch", command=lambda: check_and_fetch_single(book_id))
-    menu.add_command(label="Edit", command=open_edit_book)
-    menu.add_command(label=f"Set complete {'inactive' if book.complete else 'active'}", command=lambda: toggle_book_flag(book_id, "complete"))
-    menu.add_command(label=f"Set fetch {'inactive' if book.fetch_active else 'active'}", command=lambda: toggle_book_flag(book_id, "fetch_active"))
-    menu.add_separator()
-    menu.add_command(label="Open Epub", command=lambda b=book: (
-        os.startfile(str(BOOKS_DIR / b.id / f"{re.sub(r'[\\/:*?\"<>|]', '_', b.author)} - {re.sub(r'[\\/:*?\"<>|]', '_', b.title)}.epub"))
-    ) if (BOOKS_DIR / b.id / f"{re.sub(r'[\\/:*?\"<>|]', '_', b.author)} - {re.sub(r'[\\/:*?\"<>|]', '_', b.title)}.epub").exists() else None)
-    menu.add_command(label="Open Folder", command=lambda b=book: os.startfile(str(BOOKS_DIR / b.id)))
-    menu.add_separator()
-    menu.add_command(label="Delete", command=lambda: delete_books([book_id]))
+    is_multi = len(selected) > 1
+    if not is_multi:
+        single_id = selected[0]
+        book = manager.get_book(single_id)
+        if not book:
+            return
+        menu.add_command(label="Check and fetch", command=lambda: check_and_fetch_selected())
+        menu.add_command(label="Clone book", command=lambda: clone_book(single_id))
+        menu.add_command(label="Edit", command=open_edit_book)
+        menu.add_command(label=f"Set complete {'inactive' if book.complete else 'active'}", command=lambda: toggle_book_flag(single_id, "complete"))
+        menu.add_command(label=f"Set fetch {'inactive' if book.fetch_active else 'active'}", command=lambda: toggle_book_flag(single_id, "fetch_active"))
+        menu.add_separator()
+        menu.add_command(label="Open Epub", command=lambda b=book: (
+            os.startfile(str(BOOKS_DIR / b.id / f"{re.sub(r'[\\/:*?\"<>|]', '_', b.author)} - {re.sub(r'[\\/:*?\"<>|]', '_', b.title)}.epub"))
+        ) if (BOOKS_DIR / b.id / f"{re.sub(r'[\\/:*?\"<>|]', '_', b.author)} - {re.sub(r'[\\/:*?\"<>|]', '_', b.title)}.epub").exists() else None)
+        menu.add_command(label="Open Folder", command=lambda b=book: os.startfile(str(BOOKS_DIR / b.id)))
+        menu.add_separator()
+        menu.add_command(label="Delete", command=lambda: delete_books())
+    else:
+        book = manager.get_book(selected[0])
+        menu.add_command(label="Check and fetch", command=lambda: check_and_fetch_selected())
+        if book:
+            menu.add_command(label=f"Set complete {'inactive' if book.complete else 'active'}", command=lambda: toggle_multi_flag("complete"))
+            menu.add_command(label=f"Set fetch {'inactive' if book.fetch_active else 'active'}", command=lambda: toggle_multi_flag("fetch_active"))
+        menu.add_separator()
+        menu.add_command(label="Delete", command=lambda: delete_books())
     menu.post(event.x_root, event.y_root)
 
 
@@ -1173,12 +1314,14 @@ def check_and_fetch_single(book_id):
             book.chapters_fetched = sum(1 for ch in stored if ch.fetched and not ch.hidden)
             book.chapters_found = sum(1 for ch in stored if not ch.hidden)
             book.modified_at = datetime.now(timezone.utc).isoformat()
-            try:
-                manager.update_book(book)
-            except RuntimeError as e:
-                with open("debug.log", "a") as f:
-                    f.write(f"check_and_fetch_single update_book error: {e}\n")
-            _update_book_row(book)
+        _update_last_server_update(book)
+        book.modified_at = datetime.now(timezone.utc).isoformat()
+        try:
+            manager.update_book(book)
+        except RuntimeError as e:
+            with open("debug.log", "a") as f:
+                f.write(f"check_and_fetch_single update_book error: {e}\n")
+        _update_book_row(book)
         # fetch unfetched
         to_fetch = [(i, ch) for i, ch in enumerate(stored) if not ch.fetched]
         if to_fetch:
@@ -1291,10 +1434,12 @@ if '--editor' in sys.argv or '--viewer' in sys.argv:
 
 root = tk.Tk()
 root.title("RoyalRips")
-try:
-    root.iconbitmap("icon.ico")
-except Exception:
-    pass
+ico = BASE_DIR / "icon.ico"
+if ico.exists():
+    try:
+        root.iconbitmap(str(ico))
+    except Exception:
+        pass
 style = ttk.Style()
 style.configure("Treeview", font=("Segoe UI Emoji", 9))
 style.configure("Treeview.Heading", font=("Segoe UI", 9))
@@ -1322,12 +1467,14 @@ root.config(menu=menubar)
 books_menu = tk.Menu(menubar, tearoff=0)
 books_menu.add_command(label="Add Book", command=open_add_book)
 books_menu.add_command(label="Edit Book", command=open_edit_book)
+books_menu.add_command(label="Clone Book", command=lambda: clone_book())
 books_menu.add_separator()
 books_menu.add_command(label="Delete Book(s)", command=delete_books)
 menubar.add_cascade(label="Books", menu=books_menu)
 
 chapters_menu = tk.Menu(menubar, tearoff=0)
 chapters_menu.add_command(label="Rename", command=lambda: (menu_chapter_tree.do_rename() if menu_chapter_tree and hasattr(menu_chapter_tree, 'do_rename') else None))
+chapters_menu.add_command(label="Tag", command=lambda: (menu_chapter_tree.do_tag_chapter() if menu_chapter_tree and hasattr(menu_chapter_tree, 'do_tag_chapter') else None))
 chapters_menu.add_command(label="Edit", command=lambda: (menu_chapter_tree.do_edit() if menu_chapter_tree and hasattr(menu_chapter_tree, 'do_edit') else None))
 chapters_menu.add_separator()
 chapters_menu.add_command(label="Delete chapter(s)", command=lambda: (menu_chapter_tree.do_delete_chapters() if menu_chapter_tree and hasattr(menu_chapter_tree, 'do_delete_chapters') else None))
@@ -1429,23 +1576,34 @@ check_fetch_btn = ttk.Button(book_frame, text="Check and fetch", command=lambda:
 check_fetch_btn.pack(fill="x", pady=(0, 2))
 
 book_tree_box = ttk.Frame(book_frame)
-book_tree = ttk.Treeview(book_tree_box, columns=("author", "title", "chapters"), show="tree headings")
+book_tree = ttk.Treeview(book_tree_box, columns=("author", "title", "chapters", "latest"), show="tree headings")
 book_tree_sb = ttk.Scrollbar(book_tree_box, orient="vertical", command=book_tree.yview)
 book_tree.configure(yscrollcommand=book_tree_sb.set)
 book_tree_sb.pack(side="right", fill="y")
 book_tree.pack(side="left", fill="both", expand=True)
 book_tree_box.pack(fill="both", expand=True)
 book_tree.heading("#0", text="")
-book_tree.heading("author", text="Author")
-book_tree.heading("title", text="Title")
-book_tree.heading("chapters", text="Chapters")
-book_tree.column("#0", width=80, minwidth=80, stretch=False, anchor="center")
+book_tree.heading("author", text="Author", command=lambda: _sort_toggle("author"))
+book_tree.heading("title", text="Title", command=lambda: _sort_toggle("title"))
+book_tree.heading("chapters", text="Chapters", command=lambda: _sort_toggle("chapters"))
+book_tree.heading("latest", text="Latest", command=lambda: _sort_toggle("latest"))
+book_tree.column("#0", width=65, minwidth=65, stretch=False, anchor="center")
 book_tree.column("author", width=120)
 book_tree.column("title", width=200)
 book_tree.column("chapters", width=100, stretch=False)
+book_tree.column("latest", width=90, stretch=False)
 book_tree.tag_configure("session_fetched", background="#ffff99")
 book_tree.bind("<<TreeviewSelect>>", on_book_select)
 book_tree.bind("<Button-3>", do_book_context_menu)
+
+def _sort_toggle(col):
+    global _sort_col, _sort_rev
+    if _sort_col == col:
+        _sort_rev = not _sort_rev
+    else:
+        _sort_col = col
+        _sort_rev = False
+    refresh_book_list()
 
 detail_frame = ttk.Frame(paned)
 paned.tk.call(paned._w, "add", detail_frame._w, "-weight", 1)

@@ -5,7 +5,7 @@ import configparser
 from pathlib import Path
 from PyQt6.QtWidgets import (QApplication, QMainWindow, QSplitter, QTextEdit,
                              QToolBar, QMessageBox)
-from PyQt6.QtCore import Qt, QRegularExpression, QPoint, QEvent
+from PyQt6.QtCore import Qt, QRegularExpression, QPoint, QEvent, QUrl
 from PyQt6.QtGui import QSyntaxHighlighter, QTextCharFormat, QFont, QKeySequence, QShortcut, QPalette, QColor
 from PyQt6.QtWebEngineWidgets import QWebEngineView
 
@@ -14,7 +14,7 @@ if getattr(sys, 'frozen', False):
 else:
     _EDITOR_BASE = Path(__file__).parent
 
-SETTINGS_FILE_PATH_PATH = _EDITOR_BASE / "Editor.ini"
+SETTINGS_FILE_PATH = _EDITOR_BASE / "Editor.ini"
 
 
 
@@ -120,7 +120,7 @@ class HTMLHighlighter(QSyntaxHighlighter):
 
 class SplitPaneHTMLEditor(QSplitter):
     # Block-level tags that get a data-source-line attribute
-    BLOCK_TAGS = r'(div|p|h[1-6]|li|section|header|article|nav|main|aside|footer|blockquote|figure|figcaption|details|summary)'
+    BLOCK_TAGS = r'(?:div|p|h[1-6]|li|section|header|article|nav|main|aside|footer|blockquote|figure|figcaption|details|summary)'
 
     def __init__(self, parent=None):
         super().__init__(Qt.Orientation.Horizontal, parent)
@@ -143,6 +143,9 @@ class SplitPaneHTMLEditor(QSplitter):
 
         # Mode
         self._mode = "editor"
+
+        # Base URL for resolving relative paths (images etc.)
+        self._base_url = QUrl()
 
         # Scroll sync state
         self._pending_sync_line = None
@@ -185,7 +188,7 @@ class SplitPaneHTMLEditor(QSplitter):
 
         raw_html = self.code_pane.toPlainText()
         processed = self._inject_source_lines(raw_html)
-        self.preview_pane.setHtml(processed)
+        self.preview_pane.setHtml(processed, self._base_url)
         self._set_preview_bg()
 
     # ------------------------------------------------------------------
@@ -253,7 +256,9 @@ class SplitPaneHTMLEditor(QSplitter):
     def get_html(self):
         return self.code_pane.toPlainText()
 
-    def set_html(self, text):
+    def set_html(self, text, base_url=None):
+        if base_url:
+            self._base_url = base_url
         self.code_pane.setPlainText(text)
 
 
@@ -426,7 +431,8 @@ class MainWindow(QMainWindow):
         if path and os.path.exists(path):
             with open(path, "r", encoding="utf-8") as f:
                 content = f.read()
-            self.editor.set_html(content)
+            base = QUrl.fromLocalFile(str(Path(path).parent.parent) + "/")
+            self.editor.set_html(content, base_url=base)
             self.saved_content = content
             self.dirty = False
 
