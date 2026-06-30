@@ -4,6 +4,7 @@ import sys
 import subprocess
 import webbrowser
 import configparser
+import html
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 from pathlib import Path
@@ -12,6 +13,7 @@ import time
 import shutil
 import difflib
 import winsound
+from html.parser import HTMLParser
 from Books import BooksManager, Book, Chapter, fetch_book_info, fetch_cover_image, fetch_chapters, ChaptersManager, BOOKS_DIR
 from Epub import fetch_chapter as epub_fetch_chapter, generate_epub, _strip_antipiracy as normalize_html
 
@@ -71,7 +73,7 @@ def _get_status_images():
     names = ["Complete", "Active", "Inactive", "Incomplete", "Fetched", "Hidden"]
     imgs = {}
     for name in names:
-        p = base / f"Image_{name}.png"
+        p = base / "resources" / f"Image_{name}.png"
         if p.exists():
             img = Image.open(p)
             w = int(round(img.width * STATUS_ICON_HEIGHT / img.height))
@@ -529,7 +531,7 @@ def check_and_fetch(btn):
     eta_label.pack_forget()
     abort_btn["state"] = "disabled"
     btn.configure(state="normal")
-    wav = BASE_DIR / "success_longer.wav"
+    wav = BASE_DIR / "resources" / "success_longer.wav"
     if wav.exists():
         winsound.PlaySound(str(wav), winsound.SND_ASYNC)
 
@@ -1410,7 +1412,7 @@ def check_and_fetch_selected():
     eta_label.pack_forget()
     abort_btn["state"] = "disabled"
     chk_btn.configure(state="normal")
-    wav = BASE_DIR / "success_longer.wav"
+    wav = BASE_DIR / "resources" / "success_longer.wav"
     if wav.exists():
         winsound.PlaySound(str(wav), winsound.SND_ASYNC)
 
@@ -1552,7 +1554,7 @@ def check_and_fetch_single(book_id):
     eta_label.pack_forget()
     abort_btn["state"] = "disabled"
     chk_btn.configure(state="normal")
-    wav = BASE_DIR / "success_longer.wav"
+    wav = BASE_DIR / "resources" / "success_longer.wav"
     if wav.exists():
         winsound.PlaySound(str(wav), winsound.SND_ASYNC)
 
@@ -1618,17 +1620,88 @@ def delete_all_chapters():
 # Preview pane helpers
 # ---------------------------------------------------------------------------
 
-def _strip_html(html):
-    text = re.sub(r'<br\s*/?>', '\n', html)
-    text = re.sub(r'</p>', '\n\n', text)
-    text = re.sub(r'<[^>]+>', '', text)
-    text = re.sub(r'&nbsp;', ' ', text)
-    text = re.sub(r'&amp;', '&', text)
-    text = re.sub(r'&lt;', '<', text)
-    text = re.sub(r'&gt;', '>', text)
-    text = re.sub(r'&quot;', '"', text)
-    text = re.sub(r'\n{3,}', '\n\n', text)
-    return text.strip()
+class _PreviewFormatter(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.segments = []
+        self._stack = []
+        self._buf = []
+        self._skip = 0
+
+    def handle_starttag(self, tag, attrs):
+        if self._skip:
+            self._skip += 1
+            return
+        tag = tag.lower()
+        if tag in ('script', 'style'):
+            self._skip = 1
+            return
+        if tag in ('h1', 'h2', 'h3', 'h4', 'h5', 'h6'):
+            self._stack.append(('heading', tag))
+        elif tag in ('b', 'strong'):
+            self._stack.append('bold')
+        elif tag in ('i', 'em'):
+            self._stack.append('italic')
+        elif tag == 'u':
+            self._stack.append('underline')
+        elif tag == 'br':
+            self._buf.append(('\n', set()))
+
+    def handle_endtag(self, tag):
+        if self._skip:
+            self._skip -= 1
+            return
+        tag = tag.lower()
+        if tag in ('p', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'blockquote'):
+            if self._buf:
+                self._flush()
+            self._buf.append(('\n\n', set()))
+        if tag in ('h1', 'h2', 'h3', 'h4', 'h5', 'h6'):
+            if self._stack and self._stack[-1] == ('heading', tag):
+                self._stack.pop()
+        elif tag in ('b', 'strong'):
+            if self._stack and self._stack[-1] == 'bold':
+                self._stack.pop()
+        elif tag in ('i', 'em'):
+            if self._stack and self._stack[-1] == 'italic':
+                self._stack.pop()
+        elif tag == 'u':
+            if self._stack and self._stack[-1] == 'underline':
+                self._stack.pop()
+
+    def handle_data(self, data):
+        if not self._skip and data.strip():
+            tags = set()
+            for item in self._stack:
+                if item == 'bold':
+                    tags.add('preview_bold')
+                elif item == 'italic':
+                    tags.add('preview_italic')
+                elif item == 'underline':
+                    tags.add('preview_underline')
+                elif isinstance(item, tuple) and item[0] == 'heading':
+                    tags.add(f'preview_{item[1]}')
+            self._buf.append((data, tags))
+
+    def handle_entityref(self, name):
+        if not self._skip:
+            c = html.unescape(f'&{name};')
+            self._buf.append((c, set()))
+
+    def _flush(self):
+        if not self._buf:
+            return
+        text = ''.join(t for t, _ in self._buf).replace('\xa0', ' ')
+        tags = set()
+        for _, t in self._buf:
+            tags.update(t)
+        self.segments.append((text, tags))
+        self._buf = []
+
+    def get_result(self):
+        if self._buf:
+            self._flush()
+        return self.segments
 
 def _clear_preview():
     if 'preview_text' in globals() and preview_text:
@@ -1662,7 +1735,7 @@ def update_preview_pane(event=None):
         _clear_preview()
         return
     try:
-        html = path.read_text(encoding="utf-8")
+        doc = path.read_text(encoding="utf-8")
     except Exception:
         _clear_preview()
         return
@@ -1671,10 +1744,16 @@ def update_preview_pane(event=None):
     preview_text._preview_photos = []
     img_re = re.compile(r'<img\s+[^>]*src="([^"]+)"[^>]*>', re.IGNORECASE)
     pos = 0
-    for m in img_re.finditer(html):
-        segment = _strip_html(html[pos:m.start()])
+    for m in img_re.finditer(doc):
+        segment = doc[pos:m.start()]
         if segment:
-            preview_text.insert("end", segment)
+            formatter = _PreviewFormatter()
+            formatter.feed(segment)
+            for text, tags in formatter.get_result():
+                if tags:
+                    preview_text.insert("end", text, tuple(tags))
+                elif text:
+                    preview_text.insert("end", text)
         src = m.group(1)
         img_path = BOOKS_DIR / book.id / src
         if HAS_PIL and img_path.exists():
@@ -1693,18 +1772,19 @@ def update_preview_pane(event=None):
         else:
             preview_text.insert("end", f"[{Path(src).name}]")
         pos = m.end()
-    segment = _strip_html(html[pos:])
+    segment = doc[pos:]
     if segment:
-        preview_text.insert("end", segment)
+        formatter = _PreviewFormatter()
+        formatter.feed(segment)
+        for text, tags in formatter.get_result():
+            if tags:
+                preview_text.insert("end", text, tuple(tags))
+            elif text:
+                preview_text.insert("end", text)
     preview_text.configure(state="disabled")
 
 def run_headless_update(do_beep=False, show_output=False):
     global fetch_delay
-    if sys.stdout is None and show_output:
-        import ctypes
-        ctypes.windll.kernel32.AllocConsole()
-        sys.stdout = open('CONOUT$', 'w')
-        sys.stderr = open('CONOUT$', 'w')
     print("=" * 60)
     print("  RoyalRips Headless Update")
     print("=" * 60)
@@ -1827,7 +1907,7 @@ def run_headless_update(do_beep=False, show_output=False):
     print("  Update complete")
     print("=" * 60)
     if do_beep:
-        winsound.PlaySound(str(BASE_DIR / "success_longer.wav"), winsound.SND_ASYNC)
+        winsound.PlaySound(str(BASE_DIR / "resources" / "success_longer.wav"), winsound.SND_ASYNC)
 
 
 if len(sys.argv) > 1 and '--checkfetch' in sys.argv:
@@ -1857,12 +1937,12 @@ if len(sys.argv) > 1 and '--checkfetch' in sys.argv:
 
 root = tk.Tk()
 root.title("RoyalRips")
-ico = BASE_DIR / "icon.ico"
+ico = BASE_DIR / "resources" / "icon.ico"
 if ico.exists():
     try:
         from PIL import Image, ImageTk
         img = Image.open(ico)
-        root.tk.call("wm", "iconphoto", root._w, ImageTk.PhotoImage(img))
+        root.tk.call("wm", "iconphoto", root._w, "-default", ImageTk.PhotoImage(img))
     except Exception:
         try:
             root.iconbitmap(str(ico))
@@ -1875,8 +1955,11 @@ def _apply_table_font():
 
 _apply_table_font()
 
-win_width = int(settings["Window"].get("width", 1500))
-win_height = int(settings["Window"].get("height", 560))
+saved_geometry = settings["Window"].get("geometry", "")
+if saved_geometry:
+    root.geometry(saved_geometry)
+else:
+    root.geometry("1500x560")
 
 def _adjust_table_font(delta):
     global table_font_size
@@ -1888,13 +1971,9 @@ def _adjust_table_font(delta):
 
 split_pos = int(settings["Window"].get("split", 500))
 split_preview = int(settings["Window"].get("split_preview", "500"))
-root.geometry(f"{win_width}x{win_height}")
 
 def on_close():
-    geo = root.geometry()
-    parts = geo.split("+")[0].split("x")
-    settings["Window"]["width"] = parts[0]
-    settings["Window"]["height"] = parts[1]
+    settings["Window"]["geometry"] = root.geometry()
     save_split()
     if show_preview and str(preview_frame._w) in paned.panes():
         try:
@@ -2145,9 +2224,27 @@ preview_text.configure(yscrollcommand=preview_sb.set)
 preview_sb.pack(side="right", fill="y")
 preview_text.pack(side="left", fill="both", expand=True)
 
+preview_text.tag_configure("preview_bold", font=("Segoe UI", 10, "bold"))
+preview_text.tag_configure("preview_italic", font=("Segoe UI", 10, "italic"))
+preview_text.tag_configure("preview_underline", underline=True)
+preview_text.tag_configure("preview_h1", font=("Segoe UI", 16, "bold"), spacing3=8)
+preview_text.tag_configure("preview_h2", font=("Segoe UI", 14, "bold"), spacing3=6)
+preview_text.tag_configure("preview_h3", font=("Segoe UI", 12, "bold"), spacing3=4)
+preview_text.tag_configure("preview_h4", font=("Segoe UI", 11, "bold"), spacing3=4)
+preview_text.tag_configure("preview_h5", font=("Segoe UI", 10, "bold"), spacing3=2)
+preview_text.tag_configure("preview_h6", font=("Segoe UI", 10, "bold"), spacing3=2)
+
 def _preview_apply_zoom():
     size = 10 + preview_zoom
     preview_text.configure(font=("Segoe UI", size))
+    preview_text.tag_configure("preview_bold", font=("Segoe UI", size, "bold"))
+    preview_text.tag_configure("preview_italic", font=("Segoe UI", size, "italic"))
+    preview_text.tag_configure("preview_h1", font=("Segoe UI", size + 6, "bold"), spacing3=8)
+    preview_text.tag_configure("preview_h2", font=("Segoe UI", size + 4, "bold"), spacing3=6)
+    preview_text.tag_configure("preview_h3", font=("Segoe UI", size + 2, "bold"), spacing3=4)
+    preview_text.tag_configure("preview_h4", font=("Segoe UI", size + 1, "bold"), spacing3=4)
+    preview_text.tag_configure("preview_h5", font=("Segoe UI", size, "bold"), spacing3=2)
+    preview_text.tag_configure("preview_h6", font=("Segoe UI", size, "bold"), spacing3=2)
     pct = (10 + preview_zoom) * 10
     preview_zoom_label.configure(text=f"{pct}%")
     preview_zoom_out_btn.configure(state="disabled" if preview_zoom == PREVIEW_ZOOM_MIN else "normal")

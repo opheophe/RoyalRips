@@ -479,6 +479,8 @@ class MainWindow(QMainWindow):
 
 
 def main():
+    # QtWebEngine sandbox doesn't work on network paths
+    os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = "--no-sandbox"
     app = QApplication(sys.argv)
     file_path = None
     viewer_mode = False
