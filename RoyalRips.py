@@ -1830,6 +1830,12 @@ def run_headless_update(do_beep=False, show_output=False):
         winsound.PlaySound(str(BASE_DIR / "success_longer.wav"), winsound.SND_ASYNC)
 
 
+editor_flags = {'--editor', '--viewer'}
+if len(sys.argv) > 1 and editor_flags & set(sys.argv[1:]):
+    from Editor import main as editor_main
+    editor_main()
+    sys.exit(0)
+
 if len(sys.argv) > 1 and '--checkfetch' in sys.argv:
     custom_delay = fetch_delay
     do_beep = False
