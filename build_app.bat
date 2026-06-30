@@ -64,6 +64,24 @@ if %ERRORLEVEL% NEQ 0 (
     echo Build Complete!
 )
 
+:: Build Editor.exe
+echo.
+echo Building Editor...
+set EDITOR_EXCLUDES=--exclude-module PyQt6.Qt3DAnimation --exclude-module PyQt6.Qt3DCore --exclude-module PyQt6.Qt3DExtras --exclude-module PyQt6.Qt3DInput --exclude-module PyQt6.Qt3DLogic --exclude-module PyQt6.Qt3DRender --exclude-module PyQt6.QtBluetooth --exclude-module PyQt6.QtCharts --exclude-module PyQt6.QtDataVisualization --exclude-module PyQt6.QtDBus --exclude-module PyQt6.QtDesigner --exclude-module PyQt6.QtHelp --exclude-module PyQt6.QtHttpServer --exclude-module PyQt6.QtMultimedia --exclude-module PyQt6.QtMultimediaWidgets --exclude-module PyQt6.QtNfc --exclude-module PyQt6.QtOpenGL --exclude-module PyQt6.QtOpenGLWidgets --exclude-module PyQt6.QtPdf --exclude-module PyQt6.QtPdfWidgets --exclude-module PyQt6.QtPositioning --exclude-module PyQt6.QtPrintSupport --exclude-module PyQt6.QtQuick --exclude-module PyQt6.QtQuickWidgets --exclude-module PyQt6.QtRemoteObjects --exclude-module PyQt6.QtSensors --exclude-module PyQt6.QtSerialPort --exclude-module PyQt6.QtSpatialAudio --exclude-module PyQt6.QtSql --exclude-module PyQt6.QtStateMachine --exclude-module PyQt6.QtSvg --exclude-module PyQt6.QtSvgWidgets --exclude-module PyQt6.QtTest --exclude-module PyQt6.QtTextToSpeech --exclude-module PyQt6.QtWebSockets --exclude-module PyQt6.QtXml --exclude-module PyQt6.QtXmlPatterns --exclude-module tkinter --exclude-module PIL --exclude-module ebooklib
+
+python -m PyInstaller --noconsole --onefile --icon="icon.ico" --hidden-import=PyQt6.QtWebEngineWidgets %EDITOR_EXCLUDES% --clean --name "Editor" "Editor.py"
+
+echo.
+if %ERRORLEVEL% NEQ 0 (
+    echo Editor build FAILED!
+    call deactivate
+    if exist build_venv rd /s /q build_venv
+    pause
+    exit /b 1
+) else (
+    echo Editor build Complete!
+)
+
 :: Deactivate and clean up the environment
 call deactivate
 if exist build_venv rd /s /q build_venv
@@ -81,9 +99,11 @@ for /f "delims=" %%f in ('dir "%TARGET%" /b /a-d 2^>nul ^| find /v "Settings.ini
     del "%TARGET%\%%f" >nul 2>&1
 )
 
-:: Copy built executable
+:: Copy built executables
 echo Copying RoyalRips.exe...
 copy /y "dist\RoyalRips.exe" "%TARGET%\RoyalRips.exe" >nul
+echo Copying Editor.exe...
+copy /y "dist\Editor.exe" "%TARGET%\Editor.exe" >nul
 
 :: Copy asset files for unfrozen / portable use
 echo Copying asset files...

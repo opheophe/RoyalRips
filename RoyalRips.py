@@ -1127,7 +1127,7 @@ def show_book_detail(book: Book | None):
                         return
                     chapters_manager.save_chapter_html(book.id, ch.url, html)
                 if getattr(sys, 'frozen', False):
-                    subprocess.run([sys.executable, "--editor", str(path)])
+                    subprocess.run([str(Path(sys.executable).parent / "Editor.exe"), str(path)])
                 else:
                     subprocess.run([sys.executable, str(EDITOR_PATH), str(path)])
                 _rebuild_epub(stored, book)
@@ -1153,7 +1153,7 @@ def show_book_detail(book: Book | None):
                         return
                     chapters_manager.save_chapter_html(book.id, ch.url, html)
                 if getattr(sys, 'frozen', False):
-                    subprocess.run([sys.executable, "--viewer", str(path)])
+                    subprocess.run([str(Path(sys.executable).parent / "Editor.exe"), "--viewer", str(path)])
                 else:
                     subprocess.run([sys.executable, str(EDITOR_PATH), "--viewer", str(path)])
                 _rebuild_epub(stored, book)
@@ -1829,12 +1829,6 @@ def run_headless_update(do_beep=False, show_output=False):
     if do_beep:
         winsound.PlaySound(str(BASE_DIR / "success_longer.wav"), winsound.SND_ASYNC)
 
-
-editor_flags = {'--editor', '--viewer'}
-if len(sys.argv) > 1 and editor_flags & set(sys.argv[1:]):
-    from Editor import main as editor_main
-    editor_main()
-    sys.exit(0)
 
 if len(sys.argv) > 1 and '--checkfetch' in sys.argv:
     custom_delay = fetch_delay
