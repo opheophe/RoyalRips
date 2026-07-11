@@ -38,6 +38,28 @@ except ImportError:
 
 SETTINGS_FILE = PROGRAM_DIR / "Settings.ini"
 EDITOR_SETTINGS_FILE = PROGRAM_DIR / "Editor.ini"
+LOGS_DIR = PROGRAM_DIR / "logs"
+LOG_KEEP = 10
+
+def _exception_logger(exc_type, exc_value, exc_tb):
+    import traceback
+    LOGS_DIR.mkdir(parents=True, exist_ok=True)
+    now = datetime.now()
+    log_path = LOGS_DIR / f"{now.strftime('%Y-%m-%d %H%M%S')}.txt"
+    try:
+        with open(log_path, "w", encoding="utf-8") as f:
+            traceback.print_exception(exc_type, exc_value, exc_tb, file=f)
+    except Exception:
+        pass
+    old = sorted(LOGS_DIR.glob("*.txt"), key=lambda p: p.stat().st_mtime, reverse=True)
+    for p in old[LOG_KEEP:]:
+        try:
+            p.unlink()
+        except Exception:
+            pass
+    sys.__excepthook__(exc_type, exc_value, exc_tb)
+
+sys.excepthook = _exception_logger
 
 def load_settings():
     config = configparser.ConfigParser()
@@ -2004,6 +2026,19 @@ if len(sys.argv) > 1 and '--checkfetch' in sys.argv:
 
 root = tk.Tk()
 root.title("RoyalRips")
+
+def _tk_exception_logger(exc_type, exc_value, exc_tb):
+    import traceback
+    LOGS_DIR.mkdir(parents=True, exist_ok=True)
+    now = datetime.now()
+    log_path = LOGS_DIR / f"{now.strftime('%Y-%m-%d %H%M%S')}.txt"
+    try:
+        with open(log_path, "w", encoding="utf-8") as f:
+            traceback.print_exception(exc_type, exc_value, exc_tb, file=f)
+    except Exception:
+        pass
+
+root.report_callback_exception = _tk_exception_logger
 ico = BASE_DIR / "resources" / "icon.ico"
 if ico.exists():
     try:

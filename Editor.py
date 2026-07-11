@@ -1,8 +1,10 @@
 import sys
 import os
 import re
+import traceback
 import configparser
 from pathlib import Path
+from datetime import datetime
 from PyQt6.QtWidgets import (QApplication, QMainWindow, QSplitter, QTextEdit,
                              QToolBar, QMessageBox)
 from PyQt6.QtCore import Qt, QRegularExpression, QPoint, QEvent, QUrl
@@ -15,6 +17,27 @@ else:
     _EDITOR_BASE = Path(__file__).parent
 
 SETTINGS_FILE_PATH = _EDITOR_BASE / "Editor.ini"
+LOGS_DIR = _EDITOR_BASE / "logs"
+LOG_KEEP = 10
+
+def _exception_logger(exc_type, exc_value, exc_tb):
+    LOGS_DIR.mkdir(parents=True, exist_ok=True)
+    now = datetime.now()
+    log_path = LOGS_DIR / f"{now.strftime('%Y-%m-%d %H%M%S')}.txt"
+    try:
+        with open(log_path, "w", encoding="utf-8") as f:
+            traceback.print_exception(exc_type, exc_value, exc_tb, file=f)
+    except Exception:
+        pass
+    old = sorted(LOGS_DIR.glob("*.txt"), key=lambda p: p.stat().st_mtime, reverse=True)
+    for p in old[LOG_KEEP:]:
+        try:
+            p.unlink()
+        except Exception:
+            pass
+    sys.__excepthook__(exc_type, exc_value, exc_tb)
+
+sys.excepthook = _exception_logger
 
 
 
