@@ -13,6 +13,8 @@ import time
 import shutil
 import difflib
 import winsound
+import threading
+import zipfile
 from html.parser import HTMLParser
 from Books import BooksManager, Book, Chapter, fetch_book_info, fetch_cover_image, fetch_chapters, ChaptersManager, BOOKS_DIR
 from Epub import fetch_chapter as epub_fetch_chapter, generate_epub, _strip_antipiracy as normalize_html
@@ -35,10 +37,12 @@ except ImportError:
     HAS_PIL = False
 
 SETTINGS_FILE = PROGRAM_DIR / "Settings.ini"
+EDITOR_SETTINGS_FILE = PROGRAM_DIR / "Editor.ini"
 
 def load_settings():
     config = configparser.ConfigParser()
-    config.read_dict({"Window": {"width": "1500", "height": "560", "split": "500", "split_preview": "500", "preview_width": "1000", "preview_zoom": "0", "table_font_size": "9", "delay": "2000", "see_hidden": "true", "fetch_on_start": "false", "show_preview": "true"}})
+    config.read_dict({"Window": {"width": "1500", "height": "560", "split": "500", "split_preview": "500", "preview_width": "1000", "preview_zoom": "0", "table_font_size": "9", "delay": "2000", "see_hidden": "true", "fetch_on_start": "false", "show_preview": "true"},
+                      "Backup": {"active": "true", "days_between": "5", "keep": "3"}})
     if SETTINGS_FILE.exists():
         config.read(SETTINGS_FILE)
     return config
@@ -55,6 +59,14 @@ fetch_delay = int(settings["Window"].get("delay", "2000"))
 preview_width = int(settings["Window"].get("preview_width", "1000"))
 preview_zoom = int(settings["Window"].get("preview_zoom", "0"))
 table_font_size = int(settings["Window"].get("table_font_size", "9"))
+backup_active = settings.get("Backup", "active", fallback="true") == "true"
+backup_days = int(settings.get("Backup", "days_between", fallback="5"))
+backup_keep = int(settings.get("Backup", "keep", fallback="3"))
+BACKUP_DIR = PROGRAM_DIR / "Backups"
+nobackup = False
+_backup_thread = None
+_backup_after_id = None
+_backup_state = None
 cancel_flag = False
 session_fetched_books = set()
 get_list_times = []
@@ -1910,10 +1922,55 @@ def run_headless_update(do_beep=False, show_output=False):
         winsound.PlaySound(str(BASE_DIR / "resources" / "success_longer.wav"), winsound.SND_ASYNC)
 
 
+def _get_last_backup_date():
+    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    backups = sorted(BACKUP_DIR.glob("Backup *.zip"), key=lambda f: f.stat().st_mtime, reverse=True)
+    if backups:
+        return datetime.fromtimestamp(backups[0].stat().st_mtime)
+    return None
+
+def is_backup_due():
+    if not backup_active:
+        return False
+    last = _get_last_backup_date()
+    if last is None:
+        return True
+    return (datetime.now() - last).days >= backup_days
+
+def _create_backup_zip(state):
+    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    now = datetime.now()
+    zip_name = f"Backup {now.strftime('%Y-%m-%d %H%M')}.zip"
+    zip_path = BACKUP_DIR / zip_name
+    items = []
+    for path in [SETTINGS_FILE, EDITOR_SETTINGS_FILE]:
+        if path.exists():
+            items.append((path, path.name))
+    if BOOKS_DIR.exists():
+        for entry in sorted(BOOKS_DIR.rglob("*")):
+            if entry.is_file():
+                items.append((entry, str(entry.relative_to(BOOKS_DIR.parent))))
+    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
+        for full_path, arc_name in items:
+            if state.get("cancel"):
+                zf.close()
+                zip_path.unlink(missing_ok=True)
+                return None
+            zf.write(full_path, arc_name)
+            state["count"] += 1
+            if not state.get("nogui"):
+                root.after(0, lambda c=state["count"]: progress_var.set(c))
+    backups = sorted(BACKUP_DIR.glob("Backup *.zip"), key=lambda f: f.stat().st_mtime, reverse=True)
+    for old in backups[backup_keep:]:
+        old.unlink()
+    return zip_path
+
+
 if len(sys.argv) > 1 and '--checkfetch' in sys.argv:
     custom_delay = fetch_delay
     do_beep = False
     show_output = False
+    skip_backup = False
     arg_i = 1
     while arg_i < len(sys.argv):
         arg = sys.argv[arg_i]
@@ -1927,7 +1984,17 @@ if len(sys.argv) > 1 and '--checkfetch' in sys.argv:
             do_beep = True
         elif arg == '--showoutput':
             show_output = True
+        elif arg == '--nobackup':
+            skip_backup = True
         arg_i += 1
+    if not skip_backup and backup_active and is_backup_due():
+        print("[Backup] Starting backup...")
+        state = {"cancel": False, "count": 0, "nogui": True}
+        path = _create_backup_zip(state)
+        if path:
+            print(f"[Backup] Backup complete: {path.name}")
+        else:
+            print("[Backup] Backup failed or cancelled")
     old_delay = fetch_delay
     fetch_delay = custom_delay
     run_headless_update(do_beep=do_beep, show_output=show_output)
@@ -1973,6 +2040,10 @@ split_pos = int(settings["Window"].get("split", 500))
 split_preview = int(settings["Window"].get("split_preview", "500"))
 
 def on_close():
+    global _backup_after_id
+    if _backup_after_id is not None:
+        root.after_cancel(_backup_after_id)
+        _backup_after_id = None
     settings["Window"]["geometry"] = root.geometry()
     save_split()
     if show_preview and str(preview_frame._w) in paned.panes():
@@ -1985,6 +2056,11 @@ def on_close():
     settings["Window"]["preview_zoom"] = str(preview_zoom)
     settings["Window"]["table_font_size"] = str(table_font_size)
     settings["Window"]["delay"] = str(fetch_delay)
+    if "Backup" not in settings:
+        settings["Backup"] = {}
+    settings["Backup"]["active"] = "true" if backup_active else "false"
+    settings["Backup"]["days_between"] = str(backup_days)
+    settings["Backup"]["keep"] = str(backup_keep)
     save_settings(settings)
     root.destroy()
 
@@ -2067,13 +2143,128 @@ def show_parameters():
         "  --checkfetch    Run headless check-and-fetch and exit (silent)\n"
         "  --delay <ms>    Override fetch delay (msec)\n"
         "  --beep          Play sound when update completes\n"
-        "  --showoutput    Show console output (use with --checkfetch)\n\n"
+        "  --showoutput    Show console output (use with --checkfetch)\n"
+        "  --nobackup      Skip backup when used with --checkfetch\n\n"
         "Examples:\n"
         "  RoyalRips.exe --checkfetch\n"
         "  RoyalRips.exe --checkfetch --delay 1000 --beep\n"
         "  RoyalRips.exe --checkfetch --showoutput"
     )
     messagebox.showinfo("Parameters", msg, parent=root)
+
+
+def _count_backup_files():
+    count = 0
+    for path in [SETTINGS_FILE, EDITOR_SETTINGS_FILE]:
+        if path.exists():
+            count += 1
+    if BOOKS_DIR.exists():
+        for entry in BOOKS_DIR.rglob("*"):
+            if entry.is_file():
+                count += 1
+    return count
+
+
+def _finish_backup_ui(msg, success=False):
+    global _backup_thread, _backup_state
+    progress_bar.stop()
+    progress_bar.pack_forget()
+    eta_label.pack_forget()
+    abort_btn.configure(state="disabled")
+    progress_bar.configure(mode="determinate")
+    _backup_thread = None
+    _backup_state = None
+    if success:
+        try:
+            winsound.PlaySound(str(BASE_DIR / "resources" / "success_longer.wav"), winsound.SND_ASYNC)
+        except Exception:
+            pass
+    elif "cancelled" in msg.lower():
+        pass
+    else:
+        try:
+            messagebox.showerror("Backup", msg, parent=root)
+        except (tk.TclError, AttributeError):
+            print(f"[Backup] {msg}")
+
+def _do_backup():
+    global _backup_thread, _backup_state
+    if nobackup or (_backup_thread and _backup_thread.is_alive()):
+        return
+    total = _count_backup_files()
+    if total == 0:
+        try:
+            messagebox.showinfo("Backup", "Nothing to backup.", parent=root)
+        except (tk.TclError, AttributeError):
+            print("[Backup] Nothing to backup.")
+        return
+    progress_bar.configure(mode="determinate")
+    progress_bar["maximum"] = total
+    progress_var.set(0)
+    progress_bar.pack(side="left", fill="x", expand=True)
+    abort_btn.configure(state="normal")
+    _backup_state = {"cancel": False, "count": 0}
+
+    def task():
+        try:
+            path = _create_backup_zip(_backup_state)
+            if path is None:
+                root.after(0, lambda: _finish_backup_ui("Backup cancelled"))
+            else:
+                root.after(0, lambda: _finish_backup_ui(f"Backup complete: {path.name}", success=True))
+        except Exception as e:
+            root.after(0, lambda: _finish_backup_ui(f"Backup failed: {e}"))
+
+    _backup_thread = threading.Thread(target=task, daemon=True)
+    _backup_thread.start()
+    try:
+        messagebox.showinfo("Backup", "Starting backup...", parent=root)
+    except (tk.TclError, AttributeError):
+        print("[Backup] Starting backup...")
+
+def _check_backup_needed():
+    global _backup_after_id
+    if not nobackup and is_backup_due():
+        _do_backup()
+    _backup_after_id = root.after(3600000, _check_backup_needed)
+
+def toggle_backup_active():
+    global backup_active
+    backup_active = not backup_active
+    backups_menu.entryconfig(0, label=f"Active: {'\u2714' if backup_active else '\u2718'}")
+
+def set_backup_days():
+    global backup_days
+    win = tk.Toplevel(root)
+    win.title("Backup Days")
+    win.resizable(False, False)
+    win.transient(root)
+    win.grab_set()
+    win.update_idletasks()
+    r_x, r_y, r_w, r_h = root.winfo_x(), root.winfo_y(), root.winfo_width(), root.winfo_height()
+    w_w, w_h = 280, 120
+    win.geometry(f"+{r_x + (r_w - w_w)//2}+{r_y + (r_h - w_h)//2}")
+    ttk.Label(win, text="Days between backups:").pack(pady=(10, 0))
+    var = tk.StringVar(value=str(backup_days))
+    entry = ttk.Entry(win, textvariable=var, width=10)
+    entry.pack(pady=4)
+    entry.select_range(0, "end")
+    entry.focus()
+
+    def save():
+        global backup_days
+        try:
+            val = int(var.get().strip())
+            if val < 1:
+                raise ValueError
+            backup_days = val
+            backups_menu.entryconfig(1, label=f"Days between: {backup_days}")
+            win.destroy()
+        except ValueError:
+            messagebox.showwarning("Invalid", "Enter a positive integer.", parent=win)
+
+    ttk.Button(win, text="OK", command=save).pack(pady=4)
+    win.bind("<Return>", lambda e: save())
 
 
 def toggle_fetch_on_start():
@@ -2131,6 +2322,13 @@ settings_menu.add_command(label="Delay...", command=set_delay)
 init_fetch_label = f"Check and fetch on start: {'\u2714' if fetch_on_start else '\u2718'}"
 settings_menu.add_command(label=init_fetch_label, command=toggle_fetch_on_start)
 
+settings_menu.add_separator()
+backups_menu = tk.Menu(settings_menu, tearoff=0)
+backups_menu.add_command(label=f"Active: {'\u2714' if backup_active else '\u2718'}", command=toggle_backup_active)
+backups_menu.add_command(label=f"Days between: {backup_days}", command=set_backup_days)
+backups_menu.add_command(label="Create Backup Now", command=_do_backup)
+settings_menu.add_cascade(label="Backups", menu=backups_menu)
+
 about_menu = tk.Menu(menubar, tearoff=0)
 about_menu.add_command(label="GitHub", command=lambda: webbrowser.open("https://github.com/opheophe/RoyalRips"))
 about_menu.add_command(label="Open Folder", command=lambda: os.startfile(PROGRAM_DIR))
@@ -2157,6 +2355,8 @@ eta_label.pack_forget()
 def do_abort():
     global cancel_flag
     cancel_flag = True
+    if _backup_state is not None:
+        _backup_state["cancel"] = True
     abort_btn["state"] = "disabled"
 
 abort_btn = ttk.Button(progress_frame, text="Abort", command=do_abort, state="disabled")
@@ -2303,5 +2503,7 @@ refresh_book_list()
 
 if fetch_on_start:
     root.after(500, lambda: check_and_fetch(check_fetch_btn))
+
+root.after(5000, _check_backup_needed)
 
 root.mainloop()
