@@ -61,6 +61,16 @@ def _exception_logger(exc_type, exc_value, exc_tb):
 
 sys.excepthook = _exception_logger
 
+def log_operation(msg):
+    LOGS_DIR.mkdir(parents=True, exist_ok=True)
+    now = datetime.now()
+    log_path = LOGS_DIR / f"Operations {now.strftime('%Y-%m-%d')}.txt"
+    try:
+        with open(log_path, "a", encoding="utf-8") as f:
+            f.write(f"{now.strftime('%H:%M:%S')} - {msg}\n")
+    except Exception:
+        pass
+
 def load_settings():
     config = configparser.ConfigParser()
     config.read_dict({"Window": {"width": "1500", "height": "560", "split": "500", "split_preview": "500", "preview_width": "1000", "preview_zoom": "0", "table_font_size": "9", "delay": "2000", "see_hidden": "true", "fetch_on_start": "false", "show_preview": "true"},
@@ -2011,16 +2021,21 @@ if len(sys.argv) > 1 and '--checkfetch' in sys.argv:
         arg_i += 1
     if not skip_backup and backup_active and is_backup_due():
         print("[Backup] Starting backup...")
+        log_operation("Backup started (headless)")
         state = {"cancel": False, "count": 0, "nogui": True}
         path = _create_backup_zip(state)
         if path:
             print(f"[Backup] Backup complete: {path.name}")
+            log_operation(f"Backup complete: {path.name}")
         else:
             print("[Backup] Backup failed or cancelled")
+            log_operation("Backup failed or cancelled")
+    log_operation("Headless update started")
     old_delay = fetch_delay
     fetch_delay = custom_delay
     run_headless_update(do_beep=do_beep, show_output=show_output)
     fetch_delay = old_delay
+    log_operation("Headless update finished")
     sys.exit(0)
 
 
