@@ -23,13 +23,13 @@ LOG_KEEP = 10
 def _exception_logger(exc_type, exc_value, exc_tb):
     LOGS_DIR.mkdir(parents=True, exist_ok=True)
     now = datetime.now()
-    log_path = LOGS_DIR / f"{now.strftime('%Y-%m-%d %H%M%S')}.txt"
+    log_path = LOGS_DIR / f"crash_{now.strftime('%Y-%m-%d %H%M%S')}.txt"
     try:
         with open(log_path, "w", encoding="utf-8") as f:
             traceback.print_exception(exc_type, exc_value, exc_tb, file=f)
     except Exception:
         pass
-    old = sorted(LOGS_DIR.glob("*.txt"), key=lambda p: p.stat().st_mtime, reverse=True)
+    old = sorted(LOGS_DIR.glob("crash_*.txt"), key=lambda p: p.stat().st_mtime, reverse=True)
     for p in old[LOG_KEEP:]:
         try:
             p.unlink()

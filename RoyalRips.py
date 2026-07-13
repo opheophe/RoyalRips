@@ -45,13 +45,13 @@ def _exception_logger(exc_type, exc_value, exc_tb):
     import traceback
     LOGS_DIR.mkdir(parents=True, exist_ok=True)
     now = datetime.now()
-    log_path = LOGS_DIR / f"{now.strftime('%Y-%m-%d %H%M%S')}.txt"
+    log_path = LOGS_DIR / f"crash_{now.strftime('%Y-%m-%d %H%M%S')}.txt"
     try:
         with open(log_path, "w", encoding="utf-8") as f:
             traceback.print_exception(exc_type, exc_value, exc_tb, file=f)
     except Exception:
         pass
-    old = sorted(LOGS_DIR.glob("*.txt"), key=lambda p: p.stat().st_mtime, reverse=True)
+    old = sorted(LOGS_DIR.glob("crash_*.txt"), key=lambda p: p.stat().st_mtime, reverse=True)
     for p in old[LOG_KEEP:]:
         try:
             p.unlink()
@@ -64,7 +64,7 @@ sys.excepthook = _exception_logger
 def log_operation(msg):
     LOGS_DIR.mkdir(parents=True, exist_ok=True)
     now = datetime.now()
-    log_path = LOGS_DIR / f"Operations {now.strftime('%Y-%m-%d')}.txt"
+    log_path = LOGS_DIR / f"Operations {now.strftime('%Y-%m-%d')}.log"
     try:
         with open(log_path, "a", encoding="utf-8") as f:
             f.write(f"{now.strftime('%H:%M:%S')} - {msg}\n")
@@ -2028,6 +2028,12 @@ if len(sys.argv) > 1 and '--checkfetch' in sys.argv:
             skip_backup = True
         arg_i += 1
     if not skip_backup and backup_active and is_backup_due():
+        last = _get_last_backup_date()
+        if last:
+            days_since = (datetime.now() - last).days
+            print(f"[Backup] Last backup: {last}, days since: {days_since}")
+        else:
+            print("[Backup] No previous backup found")
         print("[Backup] Starting backup...")
         log_operation("Backup started (headless)")
         state = {"cancel": False, "count": 0, "nogui": True}
@@ -2038,6 +2044,18 @@ if len(sys.argv) > 1 and '--checkfetch' in sys.argv:
         else:
             print("[Backup] Backup failed or cancelled")
             log_operation("Backup failed or cancelled")
+    else:
+        if skip_backup:
+            print("[Backup] Skipped (--nobackup)")
+        elif not backup_active:
+            print("[Backup] Skipped (backup inactive)")
+        else:
+            last = _get_last_backup_date()
+            if last:
+                days_since = (datetime.now() - last).days
+                print(f"[Backup] Not due: last backup {days_since} day(s) ago (need {backup_days})")
+            else:
+                print("[Backup] Not due (no previous backup)")
     log_operation("Headless update started")
     old_delay = fetch_delay
     fetch_delay = custom_delay
@@ -2054,7 +2072,7 @@ def _tk_exception_logger(exc_type, exc_value, exc_tb):
     import traceback
     LOGS_DIR.mkdir(parents=True, exist_ok=True)
     now = datetime.now()
-    log_path = LOGS_DIR / f"{now.strftime('%Y-%m-%d %H%M%S')}.txt"
+    log_path = LOGS_DIR / f"crash_{now.strftime('%Y-%m-%d %H%M%S')}.txt"
     try:
         with open(log_path, "w", encoding="utf-8") as f:
             traceback.print_exception(exc_type, exc_value, exc_tb, file=f)
