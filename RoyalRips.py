@@ -1834,8 +1834,12 @@ def run_headless_update(do_beep=False, show_output=False):
     print("=" * 60)
     books = [b for b in manager.all_books() if b.status == "Active"]
     print(f"\nBooks to check: {len(books)}")
+    books_updated = 0
+    chapters_ok = 0
+    chapters_failed = 0
     if not books:
         print("Nothing to do.")
+        log_operation(f"Headless update: 0 books, nothing to do")
         return
 
     # Phase 1: get chapter list for each book
@@ -1854,6 +1858,7 @@ def run_headless_update(do_beep=False, show_output=False):
         stored = chapters_manager.get_chapters(book.id)
         if len(stored) > count_before:
             new_count = len(stored) - count_before
+            books_updated += 1
             print(f"  {new_count} new chapter(s) found")
             book.chapters_hidden = sum(1 for ch in stored if ch.hidden)
             book.chapters_fetched = sum(1 for ch in stored if ch.fetched and not ch.hidden)
@@ -1912,8 +1917,10 @@ def run_headless_update(do_beep=False, show_output=False):
                 book.chapters_found = sum(1 for c in stored if not c.hidden)
                 book.chapters_hidden = sum(1 for c in stored if c.hidden)
                 books_with_fetches.add(book.id)
+                chapters_ok += 1
                 print(f" - OK ({elapsed:.1f}s)", end="")
             else:
+                chapters_failed += 1
                 print(f" - FAILED", end="")
             remaining = len(all_to_fetch) - (idx + 1)
             if fetch_times:
@@ -1950,6 +1957,7 @@ def run_headless_update(do_beep=False, show_output=False):
     print("\n" + "=" * 60)
     print("  Update complete")
     print("=" * 60)
+    log_operation(f"Headless update: {len(books)} book(s), {books_updated} updated, {chapters_ok} fetched, {chapters_failed} failed")
     if do_beep:
         winsound.PlaySound(str(BASE_DIR / "resources" / "success_longer.wav"), winsound.SND_ASYNC)
 
