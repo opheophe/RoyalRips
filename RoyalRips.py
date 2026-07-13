@@ -1991,15 +1991,18 @@ def _create_backup_zip(state):
             if entry.is_file():
                 items.append((entry, str(entry.relative_to(BOOKS_DIR.parent))))
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
-        for full_path, arc_name in items:
+        total = len(items)
+        for idx, (full_path, arc_name) in enumerate(items, 1):
             if state.get("cancel"):
                 zf.close()
                 zip_path.unlink(missing_ok=True)
                 return None
             zf.write(full_path, arc_name)
-            state["count"] += 1
+            state["count"] = idx
             if not state.get("nogui"):
-                root.after(0, lambda c=state["count"]: progress_var.set(c))
+                root.after(0, lambda c=idx: progress_var.set(c))
+            elif idx % 10 == 0 or idx == total:
+                print(f"[Backup] {idx}/{total} files...")
     backups = sorted(BACKUP_DIR.glob("Backup *.zip"), key=lambda f: f.stat().st_mtime, reverse=True)
     for old in backups[backup_keep:]:
         old.unlink()

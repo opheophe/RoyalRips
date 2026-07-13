@@ -122,10 +122,10 @@ echo Deploying to %TARGET%...
 :: Create target if missing
 if not exist "%TARGET%" mkdir "%TARGET%"
 
-:: Delete everything except Settings.ini, Editor.ini, and Books/
-echo Cleaning old files (preserving Settings.ini, Editor.ini, Books/)...
+:: Delete everything except Settings.ini, Editor.ini, Books/, Backups/, and logs/
+echo Cleaning old files (preserving Settings.ini, Editor.ini, Books/, Backups/, logs/)...
 for /d %%d in ("%TARGET%\*") do (
-    if /i not "%%~nxd"=="Books" rd /s /q "%%d" >nul 2>&1
+    if /i not "%%~nxd"=="Books" if /i not "%%~nxd"=="Backups" if /i not "%%~nxd"=="logs" rd /s /q "%%d" >nul 2>&1
 )
 for /f "delims=" %%f in ('dir "%TARGET%" /b /a-d 2^>nul ^| find /v "Settings.ini" ^| find /v "Editor.ini"') do (
     del "%TARGET%\%%f" >nul 2>&1
