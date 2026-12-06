@@ -29,9 +29,15 @@ function renderLatest(latest) {
   const status = qs("#update-status");
   const release = qs("#update-release");
   release.innerHTML = "";
+  if (latest && latest.error) {
+    status.textContent = "Could not check GitHub for updates.";
+    status.className = "update-status error";
+    release.hidden = true;
+    return;
+  }
   if (!latest || !latest.latest) {
-    status.textContent = "No release information available yet.";
-    status.classList.remove("ok", "warn", "error");
+    status.textContent = "No releases published yet.";
+    status.className = "update-status muted";
     release.hidden = true;
     return;
   }

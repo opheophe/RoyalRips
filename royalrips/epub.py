@@ -1,14 +1,13 @@
 import re
-from urllib.request import urlopen, Request
 from pathlib import Path
+
+from . import http
 
 try:
     from ebooklib import epub
     HAS_EPUB = True
 except ImportError:
     HAS_EPUB = False
-
-UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
 
 
 def _extract_chapter_content(html: str) -> str | None:
@@ -63,9 +62,7 @@ def _download_images(html: str, book_id: str, chapters_manager) -> str:
         if not src or src.startswith("data:"):
             return tag
         try:
-            req = Request(src, headers={"User-Agent": UA})
-            with urlopen(req, timeout=10) as resp:
-                data = resp.read()
+            data = http.get(src)
             fname = src.split("/")[-1].split("?")[0]
             if not fname or "." not in fname:
                 fname = f"img_{abs(hash(src))}.jpg"
@@ -90,9 +87,7 @@ def _strip_antipiracy(html: str) -> str:
 
 def fetch_chapter(url: str, book_id: str, chapter_url: str, chapters_manager) -> str | None:
     try:
-        req = Request(url, headers={"User-Agent": UA})
-        with urlopen(req, timeout=15) as resp:
-            raw = resp.read().decode("utf-8", errors="replace")
+        raw = http.get(url, timeout=15).decode("utf-8", errors="replace")
         content = _extract_chapter_content(raw)
         if content is None:
             return None

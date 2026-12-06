@@ -100,7 +100,7 @@ class SchedulerService:
             {
                 "id": "backup",
                 "label": "Create a backup",
-                "description": "Zip the library and settings into the Backups folder.",
+                "description": "Zip the library, settings and schedules into the Backups folder.",
                 "tab": "Settings",
                 "needs_book": False,
             },
@@ -183,6 +183,11 @@ class SchedulerService:
 
     def _save(self) -> None:
         _atomic_json(self.file, {"jobs": self.definitions, "last_runs": self.last_runs})
+
+    def reload(self) -> None:
+        """Re-read schedules.json and re-register timers (after a backup import)."""
+        self._load()
+        self.reschedule()
 
     def _seed_defaults(self) -> None:
         """Write the recommended schedules for a brand-new install."""
@@ -301,7 +306,11 @@ class SchedulerService:
         path = await asyncio.to_thread(
             create_backup,
             {"cancel": False},
-            settings_paths=[self.config.settings_file],
+            settings_paths=[
+                self.config.settings_file,
+                self.config.config_file,
+                self.config.data_dir / "schedules.json",
+            ],
             books_dir=self.config.books_dir,
             backup_dir=self.config.backup_dir,
             keep=keep,

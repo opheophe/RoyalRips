@@ -232,6 +232,66 @@ def test_settings_and_scheduler_api(client):
     assert len(client.get("/api/schedules").json()["jobs"]) == 3
 
 
+def test_backup_contains_config_and_import_restores(client):
+    import io
+    import zipfile
+
+    # A book ensures the library is also part of the archive.
+    client.post(
+        "/api/books",
+        json={
+            "url": "https://www.royalroad.com/fiction/1/example",
+            "title": "Example",
+            "author": "Author",
+            "status": "Active",
+            "fetch_info": False,
+        },
+    )
+
+    created = client.post("/api/settings/backup")
+    assert created.status_code == 200
+    name = created.json()["name"]
+
+    config = client.app.state.royalrips.config
+    with zipfile.ZipFile(config.backup_dir / name) as archive:
+        names = set(archive.namelist())
+    assert {"Settings.ini", "web.json", "schedules.json"} <= names
+    assert "books/books.xml" in names
+
+    # Importing restores the config captured at backup time.
+    changed = client.post(
+        "/api/settings/username",
+        json={"password": "hunter2hunter2", "username": "changed"},
+    )
+    assert changed.status_code == 200
+    assert client.get("/api/settings").json()["web"]["username"] == "changed"
+
+    with open(config.backup_dir / name, "rb") as handle:
+        restored = client.post(
+            "/api/settings/import",
+            files={"file": (name, handle, "application/zip")},
+        )
+    assert restored.status_code == 200
+    assert restored.json()["imported"] >= 4
+    assert client.get("/api/settings").json()["web"]["username"] == "tester"
+
+
+def test_backup_import_rejects_foreign_zip(client):
+    import io
+    import zipfile
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("readme.txt", "not a royalrips backup")
+    buffer.seek(0)
+
+    response = client.post(
+        "/api/settings/import",
+        files={"file": ("other.zip", buffer, "application/zip")},
+    )
+    assert response.status_code == 400
+
+
 def test_logs_api(client):
     client.app.state.royalrips.config.username = "tester"
     logs.log_web("hello from the test")

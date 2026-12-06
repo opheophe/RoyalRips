@@ -21,9 +21,6 @@ else:
     BASE_DIR = Path(__file__).parent.parent
     PROGRAM_DIR = BASE_DIR
 
-RESOURCES_DIR = BASE_DIR / "resources"
-SCRIPTS_DIR = BASE_DIR / "scripts"
-
 
 def _data_dir() -> Path:
     value = os.environ.get("ROYALRIPS_DATA_DIR", "").strip()
@@ -67,10 +64,6 @@ SCHEDULES_FILE = DATA_DIR / "schedules.json"
 NOTIFICATIONS_FILE = DATA_DIR / "notifications.json"
 
 VERSION_FILE = Path(__file__).resolve().parent / "web" / "VERSION"
-
-
-def resource(name: str) -> Path:
-    return RESOURCES_DIR / name
 
 
 def ensure_data_dir() -> Path:

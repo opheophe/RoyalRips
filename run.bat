@@ -4,7 +4,7 @@ cd /d "%~dp0"
 
 set "PY=.venv\Scripts\python.exe"
 
-if exist "%PY%" goto run
+if exist "%PY%" goto deps
 
 echo.
 echo  Creating virtual environment .venv ...
@@ -12,8 +12,9 @@ py -3.13 -m venv .venv
 if errorlevel 1 python -m venv .venv
 if errorlevel 1 goto error
 
-echo  Installing dependencies ...
-"%PY%" -m pip install -r requirements.txt
+:deps
+echo  Installing / updating dependencies ...
+"%PY%" -m pip install --disable-pip-version-check -r requirements.txt
 if errorlevel 1 goto error
 
 :run

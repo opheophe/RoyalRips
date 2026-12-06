@@ -4,9 +4,8 @@ import html
 import re
 from datetime import datetime
 from html.parser import HTMLParser
-from urllib.error import HTTPError
-from urllib.request import Request, urlopen
 
+from . import http
 from .models import Chapter
 
 
@@ -18,9 +17,9 @@ class BookGone(Exception):
         self.url = url
 
 
-def _raise_if_gone(exc: HTTPError) -> None:
-    if exc.code in (404, 410):
-        raise BookGone(exc.url) from exc
+def _raise_if_gone(exc: http.HttpError, url: str) -> None:
+    if exc.status in (404, 410):
+        raise BookGone(url) from exc
 
 
 class _PageParser(HTMLParser):
@@ -47,7 +46,7 @@ class _PageParser(HTMLParser):
             name = attrs_dict.get("name", "").lower()
             prop = attrs_dict.get("property", "").lower()
             content = attrs_dict.get("content", "")
-            if name == "author" or name == "twitter:creator" or prop == "author":
+            if name == "author" or name == "twitter:creator" or prop in ("author", "books:author"):
                 self.author = content
             if prop == "og:image" or name == "twitter:image":
                 if not self.cover_url:
@@ -92,9 +91,7 @@ def fetch_book_info(url: str) -> dict:
     if not url.strip():
         return result
     try:
-        req = Request(url, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"})
-        with urlopen(req, timeout=10) as resp:
-            html = resp.read().decode("utf-8", errors="replace")
+        html = http.get(url).decode("utf-8", errors="replace")
         parser = _PageParser()
         parser.feed(html)
         raw_title = parser.title
@@ -106,8 +103,8 @@ def fetch_book_info(url: str) -> dict:
         result["badge"] = parser.badge
     except BookGone:
         raise
-    except HTTPError as exc:
-        _raise_if_gone(exc)
+    except http.HttpError as exc:
+        _raise_if_gone(exc, url)
     except Exception:
         pass
     return result
@@ -117,9 +114,7 @@ def fetch_cover_image(url: str) -> bytes | None:
     if not url:
         return None
     try:
-        req = Request(url, headers={"User-Agent": "Mozilla/5.0"})
-        with urlopen(req, timeout=10) as resp:
-            return resp.read()
+        return http.get(url)
     except Exception:
         return None
 
@@ -194,14 +189,14 @@ class _ChapterParser(HTMLParser):
 
 def fetch_chapters(url: str) -> list[Chapter]:
     try:
-        req = Request(url, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"})
-        with urlopen(req, timeout=10) as resp:
-            html_data = resp.read().decode("utf-8", errors="replace")
+        html_data = http.get(url).decode("utf-8", errors="replace")
         parser = _ChapterParser()
         parser.feed(html_data)
         return parser.chapters
-    except HTTPError as exc:
-        _raise_if_gone(exc)
+    except BookGone:
+        raise
+    except http.HttpError as exc:
+        _raise_if_gone(exc, url)
         return []
     except Exception:
         return []

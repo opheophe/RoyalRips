@@ -11,6 +11,7 @@ const editorState = {
   original: "",
   dirty: false,
   view: "split",
+  activePane: "source",
   previewTimer: null,
   previewToken: 0,
 };
@@ -42,6 +43,9 @@ function initEditor() {
     if (button) button.addEventListener("click", () => setView(mode));
   });
   qsa("#editor-format button").forEach((button) => {
+    // Keep the text selection in whichever pane is being edited when a
+    // toolbar button is pressed.
+    button.addEventListener("mousedown", (event) => event.preventDefault());
     button.addEventListener("click", () => applyFormat(button.dataset.format));
   });
 
@@ -56,6 +60,7 @@ function initEditor() {
   text.addEventListener("keyup", updateStatus);
   text.addEventListener("click", updateStatus);
   text.addEventListener("scroll", updateStatus);
+  text.addEventListener("focus", () => { editorState.activePane = "source"; });
   text.addEventListener("keydown", (event) => {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
       event.preventDefault();
@@ -69,6 +74,22 @@ function initEditor() {
       text.value = text.value.slice(0, start) + "  " + text.value.slice(end);
       text.selectionStart = text.selectionEnd = start + 2;
       onEditorChanged();
+    }
+  });
+
+  const render = qs("#editor-render");
+  render.setAttribute("contenteditable", "false");
+  render.addEventListener("focusin", () => {
+    editorState.activePane = "rich";
+    prepareRichEditing();
+  });
+  render.addEventListener("input", onPreviewChanged);
+  render.addEventListener("keyup", updateStatus);
+  render.addEventListener("click", updateStatus);
+  render.addEventListener("keydown", (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+      event.preventDefault();
+      saveFile();
     }
   });
 
@@ -220,6 +241,7 @@ async function loadFile(filename, quiet) {
     editorState.original = text.value;
     try { localStorage.setItem("royalrips.lastFile", filename); } catch (_) {}
     setDirty(false);
+    setRichEditing(true);
     qs("#editor-file-name").textContent = filename;
     renderFileList();
     updateStatus();
@@ -238,10 +260,12 @@ function clearEditor() {
   qs("#editor-save").disabled = true;
   qs("#editor-empty").hidden = false;
   qs("#editor-file-name").textContent = "No file selected";
+  setRichEditing(false);
   const render = qs("#editor-render");
-  if (render) render.innerHTML = '<p class="muted">The rendered chapter appears here.</p>';
+  if (render) render.innerHTML = '<p class="muted">Choose a chapter file to edit the rendered text here.</p>';
   editorState.filename = "";
   editorState.original = "";
+  editorState.activePane = "source";
   setDirty(false);
   updateStatus();
 }
@@ -251,16 +275,52 @@ function setDirty(dirty) {
   qs("#editor-dirty").hidden = !editorState.dirty;
 }
 
+function setRichEditing(enabled) {
+  const render = qs("#editor-render");
+  if (!render) return;
+  render.setAttribute("contenteditable", enabled ? "true" : "false");
+  render.setAttribute("spellcheck", enabled ? "true" : "false");
+  render.classList.toggle("is-editable", !!enabled);
+}
+
+function prepareRichEditing() {
+  try {
+    document.execCommand("styleWithCSS", false, false);
+    document.execCommand("defaultParagraphSeparator", false, "p");
+  } catch (_) {
+    /* older browsers fall back to their own defaults */
+  }
+}
+
 function onEditorChanged() {
   setDirty(qs("#editor-text").value !== editorState.original);
   updateStatus();
   schedulePreview();
 }
 
+function onPreviewChanged() {
+  if (!editorState.filename) return;
+  if (editorState.previewTimer) {
+    window.clearTimeout(editorState.previewTimer);
+    editorState.previewTimer = null;
+  }
+  const html = htmlFromPreview();
+  qs("#editor-text").value = html;
+  setDirty(html !== editorState.original);
+  updateStatus();
+}
+
 function updateStatus() {
   const text = qs("#editor-text");
   const value = text.value || "";
   const lines = value.split("\n");
+  if (editorState.activePane === "rich") {
+    const rendered = qs("#editor-render");
+    const renderedText = rendered ? (rendered.innerText || "") : "";
+    qs("#editor-cursor").textContent = "Rendered view";
+    qs("#editor-chars").textContent = renderedText.length + " characters · " + lines.length + " HTML lines";
+    return;
+  }
   let line = 1;
   let column = 1;
   const upto = value.slice(0, text.selectionStart || 0);
@@ -273,6 +333,8 @@ function updateStatus() {
 function applyView(mode) {
   const next = VIEW_MODES.includes(mode) ? mode : "split";
   editorState.view = next;
+  if (next === "source") editorState.activePane = "source";
+  if (next === "preview") editorState.activePane = "rich";
   const panes = qs("#editor-panes");
   if (panes) {
     VIEW_MODES.forEach((item) => panes.classList.remove("view-" + item));
@@ -283,7 +345,7 @@ function applyView(mode) {
     if (button) button.classList.toggle("active", item === next);
   });
   try { localStorage.setItem(EDITOR_VIEW_KEY, next); } catch (_) {}
-  schedulePreview();
+  if (next !== "source" && editorState.filename) renderPreview();
 }
 
 function setView(mode) {
@@ -292,6 +354,7 @@ function setView(mode) {
 
 function schedulePreview() {
   if (editorState.view === "source") return;
+  if (editorState.activePane === "rich") return;
   if (!editorState.filename || !editorState.bookId) return;
   if (editorState.previewTimer) window.clearTimeout(editorState.previewTimer);
   editorState.previewTimer = window.setTimeout(renderPreview, 350);
@@ -309,9 +372,6 @@ async function renderPreview() {
     if (token !== editorState.previewToken) return;
     const target = qs("#editor-render");
     target.innerHTML = data.html || "";
-    if (!target.textContent.trim() && !target.querySelector("img")) {
-      target.innerHTML = '<p class="muted">Nothing to preview yet.</p>';
-    }
   } catch (err) {
     if (token !== editorState.previewToken) return;
     qs("#editor-render").innerHTML = '<p class="error">' + escapeHtml(err.message) + "</p>";
@@ -336,16 +396,141 @@ function insertAround(before, after, placeholder) {
   onEditorChanged();
 }
 
+function canEditRich() {
+  const render = qs("#editor-render");
+  return editorState.activePane === "rich" &&
+    render &&
+    render.getAttribute("contenteditable") === "true";
+}
+
+function saveRichSelection() {
+  const render = qs("#editor-render");
+  const selection = window.getSelection();
+  if (!render || !selection || !selection.rangeCount) return null;
+  const range = selection.getRangeAt(0);
+  if (!render.contains(range.commonAncestorContainer)) return null;
+  return range.cloneRange();
+}
+
+function restoreRichSelection(range) {
+  const render = qs("#editor-render");
+  if (!render) return;
+  render.focus({ preventScroll: true });
+  if (!range) return;
+  const selection = window.getSelection();
+  selection.removeAllRanges();
+  selection.addRange(range);
+}
+
+function applyRichFormat(kind) {
+  const render = qs("#editor-render");
+  if (!render || render.getAttribute("contenteditable") !== "true") return;
+  render.focus({ preventScroll: true });
+  try {
+    document.execCommand("styleWithCSS", false, false);
+    if (kind === "strong") document.execCommand("bold", false, null);
+    else if (kind === "em") document.execCommand("italic", false, null);
+    else if (kind === "h2") document.execCommand("formatBlock", false, "H2");
+    else if (kind === "h3") document.execCommand("formatBlock", false, "H3");
+    else if (kind === "p") document.execCommand("formatBlock", false, "P");
+    else if (kind === "blockquote") document.execCommand("formatBlock", false, "BLOCKQUOTE");
+  } catch (_) {
+    return;
+  }
+  onPreviewChanged();
+}
+
+function insertRichLink(url) {
+  const render = qs("#editor-render");
+  if (!render) return;
+  render.focus({ preventScroll: true });
+  const selection = window.getSelection();
+  if (selection && selection.rangeCount && !selection.isCollapsed) {
+    document.execCommand("createLink", false, url);
+  } else {
+    document.execCommand(
+      "insertHTML",
+      false,
+      '<a href="' + escapeHtml(url) + '">' + escapeHtml(url) + "</a>",
+    );
+  }
+  onPreviewChanged();
+}
+
 async function applyFormat(kind) {
   if (kind === "link") {
+    const rich = canEditRich();
+    const savedRange = rich ? saveRichSelection() : null;
     const url = await promptDialog("Insert link", "Address", "https://");
     if (url === null || !url.trim()) return;
-    insertAround('<a href="' + escapeHtml(url.trim()) + '">', "</a>", "link text");
+    if (rich) {
+      restoreRichSelection(savedRange);
+      insertRichLink(url.trim());
+    } else {
+      insertAround('<a href="' + escapeHtml(url.trim()) + '">', "</a>", "link text");
+    }
+    return;
+  }
+  if (canEditRich()) {
+    applyRichFormat(kind);
     return;
   }
   const tags = FORMAT_TAGS[kind];
   if (!tags) return;
   insertAround(tags[0], tags[1], tags[2]);
+}
+
+// Turn the live rendered DOM back into a safe, portable HTML string. The
+// preview shows absolute image URLs so the browser can load them; the stored
+// file needs the relative "images/..." form.
+function htmlFromPreview() {
+  const render = qs("#editor-render");
+  const clone = render.cloneNode(true);
+  const prefix = "/api/books/" + encodeURIComponent(editorState.bookId) + "/images/";
+
+  clone.querySelectorAll("img[src]").forEach((img) => {
+    const src = img.getAttribute("src") || "";
+    if (src.startsWith(prefix)) {
+      img.setAttribute("src", "images/" + src.slice(prefix.length));
+    }
+  });
+
+  // Browsers can emit styled spans for bold/italic. Convert them to plain tags
+  // so the reader and EPUB keep the formatting.
+  Array.from(clone.querySelectorAll("span[style]")).reverse().forEach((span) => {
+    const style = (span.getAttribute("style") || "").toLowerCase();
+    const tags = [];
+    if (/font-weight\s*:\s*(bold|[6-9]00)/.test(style)) tags.push("b");
+    if (/font-style\s*:\s*italic/.test(style)) tags.push("i");
+    if (/text-decoration[^;]*underline/.test(style)) tags.push("u");
+    if (!tags.length) {
+      span.removeAttribute("style");
+      return;
+    }
+    let html = span.innerHTML;
+    tags.reverse().forEach((tag) => {
+      html = "<" + tag + ">" + html + "</" + tag + ">";
+    });
+    span.outerHTML = html;
+  });
+
+  clone.querySelectorAll("*").forEach((node) => {
+    Array.from(node.attributes).forEach((attr) => {
+      const name = attr.name.toLowerCase();
+      if (
+        name === "style" ||
+        name === "class" ||
+        name === "contenteditable" ||
+        name === "spellcheck" ||
+        name.startsWith("data-") ||
+        name.startsWith("on")
+      ) {
+        node.removeAttribute(attr.name);
+      }
+    });
+  });
+
+  return clone.innerHTML;
 }
 
 async function saveFile() {

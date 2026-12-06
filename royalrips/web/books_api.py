@@ -254,6 +254,20 @@ async def refresh_info(book_id: str, request: Request, user: str = Depends(requi
     return JSONResponse({"ok": True, "book": book_json(state, book)})
 
 
+@router.post("/books/fetch-info")
+async def fetch_info_for_url(request: Request, user: str = Depends(require_login)):
+    state = get_state(request)
+    payload = await request.json()
+    url = _validate_url(payload.get("url", ""))
+    try:
+        info = await asyncio.to_thread(fetch_book_info, url)
+    except BookGone:
+        raise HTTPException(status_code=404, detail="Royal Road returned 404 for that URL")
+    if not info.get("title") and not info.get("author"):
+        raise HTTPException(status_code=502, detail="Could not read that Royal Road page")
+    return JSONResponse({"ok": True, "info": info})
+
+
 @router.get("/books/{book_id}/cover")
 async def cover(book_id: str, request: Request, user: str = Depends(require_login)):
     state = get_state(request)

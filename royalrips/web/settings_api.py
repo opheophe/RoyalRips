@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import io
+import shutil
+import zipfile
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse
 
 from .. import logs
@@ -135,7 +138,11 @@ async def create_backup_now(request: Request, user: str = Depends(require_login)
     path = await asyncio.to_thread(
         create_backup,
         {"cancel": False},
-        settings_paths=[state.config.settings_file],
+        settings_paths=[
+            state.config.settings_file,
+            state.config.config_file,
+            state.config.data_dir / "schedules.json",
+        ],
         books_dir=state.config.books_dir,
         backup_dir=state.config.backup_dir,
         keep=keep,
@@ -157,3 +164,70 @@ async def delete_backup(name: str, request: Request, user: str = Depends(require
         raise HTTPException(status_code=404, detail="Backup not found")
     path.unlink()
     return JSONResponse({"ok": True, "backups": _backups(state.config)})
+
+
+_ALLOWED_IMPORT = ("Settings.ini", "web.json", "schedules.json")
+
+
+def _safe_arcname(name: str) -> str:
+    """Normalise a zip entry name and reject path traversal."""
+    name = (name or "").replace("\\", "/").lstrip("/")
+    if not name:
+        raise HTTPException(status_code=400, detail="Invalid entry in backup")
+    parts = name.split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        raise HTTPException(status_code=400, detail="Invalid entry in backup")
+    return name
+
+
+@router.post("/import")
+async def import_backup(
+    request: Request,
+    user: str = Depends(require_login),
+    file: UploadFile = File(...),
+):
+    state = get_state(request)
+    filename = Path(file.filename or "").name
+    if not filename.lower().endswith(".zip"):
+        raise HTTPException(status_code=400, detail="Choose a .zip backup file")
+
+    raw = await file.read()
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(raw))
+    except zipfile.BadZipFile:
+        raise HTTPException(status_code=400, detail="That file is not a valid zip archive")
+
+    data_dir = state.config.data_dir
+    extracted = 0
+    with archive:
+        for info in archive.infolist():
+            if info.is_dir():
+                continue
+            arcname = _safe_arcname(info.filename)
+            if not (arcname.startswith("books/") or arcname in _ALLOWED_IMPORT):
+                continue
+            target = data_dir / arcname
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with archive.open(info) as src, open(target, "wb") as dst:
+                shutil.copyfileobj(src, dst)
+            extracted += 1
+
+    if extracted == 0:
+        raise HTTPException(status_code=400, detail="No RoyalRips data was found in that archive")
+
+    # Apply the imported configuration and schedules to the running process.
+    state.config._load()
+    state.scheduler.reload()
+    try:
+        state.scheduler.set_timezone(state.config.timezone)
+    except Exception:
+        pass
+
+    logs.log_web(f"Imported backup {filename} ({extracted} files)")
+    state.notifications.publish(
+        "success",
+        "Backup imported",
+        f"{filename} restored {extracted} files.",
+        page="/settings",
+    )
+    return JSONResponse({"ok": True, "name": filename, "imported": extracted})

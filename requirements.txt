@@ -8,3 +8,4 @@ apscheduler>=3.10,<4
 tzdata>=2024.1
 httpx>=0.27
 bleach>=6.1
+curl_cffi>=0.7

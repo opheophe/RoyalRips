@@ -1,6 +1,6 @@
 """In-process background jobs with progress, cancellation and results.
 
-The fetch pipeline is blocking (urllib + sleeps), so it runs in a daemon thread
+The fetch pipeline is blocking (HTTP + sleeps), so it runs in a daemon thread
 while the browser polls ``GET /api/jobs/{id}``. Only one fetch may run at a time
 to keep the XML writers and the Royal Road requests predictable.
 """

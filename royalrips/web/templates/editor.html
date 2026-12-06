@@ -5,7 +5,7 @@
 <div class="page-head">
   <div>
     <h1>Editor</h1>
-    <p class="muted page-sub">Edit a chapter's HTML with a live rendered preview. Saving rebuilds the EPUB.</p>
+    <p class="muted page-sub">Edit the raw HTML or click the rendered side and format it like a normal web editor. Saving rebuilds the EPUB.</p>
   </div>
   <div class="page-actions">
     <a class="btn" href="/chapters" id="editor-chapters-link">Chapters</a>
@@ -40,9 +40,9 @@
       </div>
       <div class="editor-actions">
         <div class="view-switch" role="group" aria-label="Editor view">
-          <button id="editor-view-split" type="button" class="active">Split</button>
-          <button id="editor-view-source" type="button">Source</button>
-          <button id="editor-view-preview" type="button">Preview</button>
+          <button id="editor-view-split" type="button" class="active" title="Raw HTML and rendered text side by side">Split</button>
+          <button id="editor-view-source" type="button" title="Edit raw HTML only">Source</button>
+          <button id="editor-view-preview" type="button" title="Edit the rendered text only">Preview</button>
         </div>
         <button id="editor-save" class="primary" type="button" disabled>Save</button>
       </div>
@@ -55,14 +55,16 @@
       <button type="button" data-format="p" title="Paragraph">P</button>
       <button type="button" data-format="blockquote" title="Quote">Quote</button>
       <button type="button" data-format="link" title="Link">Link</button>
+      <span class="editor-format-hint muted">Raw HTML and the rendered text are both editable</span>
     </div>
     <div id="editor-empty" class="empty-state">
       <p>Choose a book and a chapter file to start editing.</p>
     </div>
     <div id="editor-panes" class="editor-panes view-split" hidden>
       <textarea id="editor-text" class="editor-text" spellcheck="false" wrap="off" disabled></textarea>
-      <div id="editor-render" class="editor-render chapter-content">
-        <p class="muted">The rendered chapter appears here.</p>
+      <div id="editor-render" class="editor-render chapter-content" contenteditable="false" spellcheck="false"
+           role="textbox" aria-multiline="true" aria-label="Rendered chapter editor">
+        <p class="muted">Choose a chapter file to edit the rendered text here.</p>
       </div>
     </div>
     <div class="editor-status">

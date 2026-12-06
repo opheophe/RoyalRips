@@ -422,6 +422,14 @@ tr.chapter-hidden { opacity: 0.75; }
 .editor-format button:hover { background: var(--inset); border-color: var(--border); }
 .editor-format .fmt-strong { font-weight: 700; }
 .editor-format .fmt-em { font-style: italic; }
+.editor-format-hint {
+  margin-left: auto;
+  font-size: 0.72rem;
+  white-space: nowrap;
+}
+@media (max-width: 900px) {
+  .editor-format-hint { white-space: normal; }
+}
 .editor-panes {
   flex: 1 1 auto;
   min-height: 0;
@@ -451,6 +459,19 @@ tr.chapter-hidden { opacity: 0.75; }
   padding: 0.9rem 1.15rem;
   background: #151b23;
   border-left: 1px solid var(--border);
+}
+.editor-render.is-editable { cursor: text; }
+.editor-render:focus {
+  outline: none;
+  box-shadow: inset 0 0 0 2px rgba(79, 140, 255, 0.38);
+}
+.editor-render:empty::before {
+  content: "Nothing here yet — click and start typing.";
+  color: var(--muted);
+}
+.editor-render[contenteditable="true"] a,
+.editor-render[contenteditable="true"] img {
+  cursor: text;
 }
 .editor-panes.view-source { grid-template-columns: minmax(0, 1fr); }
 .editor-panes.view-source .editor-render { display: none; }
@@ -610,6 +631,9 @@ body.modal-open { overflow: hidden; }
 .modal-text { margin: 0; line-height: 1.6; }
 .modal-form { display: flex; flex-direction: column; gap: 0.85rem; }
 .modal-form .form-grid { gap: 0.85rem; }
+.field-with-btn { display: flex; align-items: flex-end; gap: 0.5rem; }
+.field-with-btn .field { flex: 1 1 auto; }
+.field-with-btn .btn { flex: 0 0 auto; }
 .modal-input { width: 100%; }
 .modal-foot {
   display: flex;

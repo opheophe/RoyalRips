@@ -262,7 +262,8 @@
 
 .jf-toasts {
   position: fixed;
-  top: 4.25rem;
+  top: auto;
+  bottom: 1rem;
   right: 1rem;
   z-index: 300;
   width: min(410px, calc(100vw - 2rem));
@@ -339,7 +340,7 @@
 }
 .jf-toast-close:hover { color: var(--text); border: 0; }
 @keyframes jf-toast-in {
-  from { opacity: 0; transform: translateY(-7px); }
+  from { opacity: 0; transform: translateY(7px); }
   to { opacity: 1; transform: translateY(0); }
 }
 

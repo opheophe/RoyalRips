@@ -5,6 +5,8 @@ function initSettings() {
   qs("#username-form").addEventListener("submit", changeUsername);
   qs("#password-form").addEventListener("submit", changePassword);
   qs("#backup-now").addEventListener("click", createBackup);
+  qs("#backup-import").addEventListener("click", () => qs("#backup-import-file").click());
+  qs("#backup-import-file").addEventListener("change", importBackup);
   loadSettings();
 }
 
@@ -175,6 +177,35 @@ async function deleteBackup(name) {
     await loadSettings();
   } catch (err) {
     showError(err);
+  }
+}
+
+async function importBackup() {
+  const input = qs("#backup-import-file");
+  const file = input.files && input.files[0];
+  if (!file) return;
+  const ok = await confirmDialog(
+    "Import backup",
+    "Importing " + file.name + " will replace the current library, settings and schedules. Continue?",
+    { confirmLabel: "Import", danger: true },
+  );
+  if (!ok) {
+    input.value = "";
+    return;
+  }
+  const button = qs("#backup-import");
+  setBusy(button, true, "Importing…");
+  try {
+    const form = new FormData();
+    form.append("file", file);
+    const data = await requestJSON("/api/settings/import", { method: "POST", body: form });
+    toast("success", "Backup imported", data.name + " restored " + data.imported + " files.");
+    await loadSettings();
+  } catch (err) {
+    showError(err);
+  } finally {
+    setBusy(button, false);
+    input.value = "";
   }
 }
 

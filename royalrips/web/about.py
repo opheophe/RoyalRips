@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 import time
 
@@ -46,6 +47,7 @@ def _newer(latest: str, current: str) -> bool:
 
 async def check_for_updates() -> dict:
     """Fetch the latest release now and update the cache."""
+    error = ""
     try:
         async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
             resp = await client.get(
@@ -54,10 +56,12 @@ async def check_for_updates() -> dict:
             resp.raise_for_status()
             _latest_cache["data"] = resp.json()
     except Exception as exc:
-        _latest_cache["ts"] = time.time()
-        return {"ok": False, "error": str(exc), "latest": "", "update_available": False}
+        error = str(exc)
     _latest_cache["ts"] = time.time()
-    return _summary()
+    summary = _summary()
+    if error:
+        summary["error"] = error
+    return summary
 
 
 def _summary() -> dict:
@@ -76,17 +80,26 @@ def _summary() -> dict:
     }
 
 
-def _cached_summary() -> dict:
-    if time.time() - float(_latest_cache["ts"]) > _CACHE_TTL:
-        # The page load stays fast; the scheduler refreshes this in the
-        # background, and the Check button forces a refresh.
-        pass
+async def _latest_summary() -> dict:
+    """Return the cached summary, refreshing it when empty or stale.
+
+    The very first load after a restart has no cached release, so it fetches
+    inline to show an answer immediately. A stale (but populated) cache is
+    returned right away while a background task refreshes it.
+    """
+    age = time.time() - float(_latest_cache["ts"])
+    has_data = bool(_latest_cache.get("data"))
+    if has_data and age <= _CACHE_TTL:
+        return _summary()
+    if not has_data:
+        return await check_for_updates()
+    asyncio.get_running_loop().create_task(check_for_updates())
     return _summary()
 
 
 @router.get("")
 async def about(user: str = Depends(require_login)):
-    summary = _cached_summary()
+    summary = await _latest_summary()
     return JSONResponse(
         {
             "ok": True,

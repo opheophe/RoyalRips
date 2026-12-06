@@ -390,6 +390,41 @@ function statusSelect(value) {
   return select;
 }
 
+function setSelectValue(select, value) {
+  if (!select || value === null || value === undefined || value === "") {
+    if (select) select.value = "";
+    return;
+  }
+  if (!Array.from(select.options).some((option) => option.value === value)) {
+    select.appendChild(el("option", { value: value, text: value }));
+  }
+  select.value = value;
+}
+
+function fetchInfoButton(urlInput, fill) {
+  const button = el("button", { type: "button", class: "btn", text: "Fetch info" });
+  button.addEventListener("click", async () => {
+    const url = urlInput.value.trim();
+    if (!/^https?:\/\//i.test(url)) {
+      toast("warning", "Need a URL", "Enter a full http(s) Royal Road URL first.");
+      urlInput.focus();
+      return;
+    }
+    setBusy(button, true, "Fetching…");
+    try {
+      const data = await sendJSON("/api/books/fetch-info", "POST", { url: url });
+      const info = data.info || {};
+      fill(info);
+      toast("success", "Info fetched", info.title || url);
+    } catch (err) {
+      showError(err);
+    } finally {
+      setBusy(button, false);
+    }
+  });
+  return button;
+}
+
 function openAddBook() {
   const url = el("input", { type: "text", placeholder: "https://www.royalroad.com/fiction/…" });
   const title = el("input", { type: "text", placeholder: "Fetched automatically" });
@@ -401,7 +436,17 @@ function openAddBook() {
   fetchInfo.checked = true;
 
   const form = el("div", { class: "modal-form" });
-  form.appendChild(field("Royal Road URL", url));
+  const urlField = field("Royal Road URL", url);
+  urlField.classList.add("grow");
+  const urlRow = el("div", { class: "field-with-btn" });
+  urlRow.appendChild(urlField);
+  urlRow.appendChild(fetchInfoButton(url, (info) => {
+    if (info.title) title.value = info.title;
+    if (info.author) author.value = info.author;
+    if (info.tags) tags.value = (info.tags || []).join(", ");
+    if (info.badge) setSelectValue(badge, info.badge);
+  }));
+  form.appendChild(urlRow);
   const fetchRow = el("label", { class: "check-row" });
   fetchRow.appendChild(fetchInfo);
   fetchRow.appendChild(el("span", { text: "Fetch title, author, tags, badge and cover now" }));
@@ -470,7 +515,17 @@ function openEditBook(book) {
   const badge = badgeSelect(book.badge, true);
 
   const form = el("div", { class: "modal-form" });
-  form.appendChild(field("Royal Road URL", url));
+  const urlField = field("Royal Road URL", url);
+  urlField.classList.add("grow");
+  const urlRow = el("div", { class: "field-with-btn" });
+  urlRow.appendChild(urlField);
+  urlRow.appendChild(fetchInfoButton(url, (info) => {
+    if (info.title) title.value = info.title;
+    if (info.author) author.value = info.author;
+    if (info.tags) tags.value = (info.tags || []).join(", ");
+    if (info.badge) setSelectValue(badge, info.badge);
+  }));
+  form.appendChild(urlRow);
   form.appendChild(el("div", { class: "form-grid" }, [
     field("Title", title),
     field("Author", author),

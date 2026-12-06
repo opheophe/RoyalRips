@@ -8,6 +8,10 @@ The app is a FastAPI web application styled after JFTools. The old desktop and
 headless entry points are gone; the Scheduler tab now runs the automatic fetch,
 backup and update checks.
 
+Royal Road sits behind Cloudflare, so the scraper uses
+[`curl_cffi`](https://github.com/lexiforest/curl_cffi) to impersonate a browser's
+TLS handshake; plain `urllib`/`httpx` requests get a "Just a moment…" challenge.
+
 ## Features
 
 - **Books** — add books from a Royal Road URL, edit metadata, filter by status
@@ -21,9 +25,10 @@ backup and update checks.
   browser. The search filter, hidden-chapter toggle and click-to-sort headers
   persist per browser.
 - **Editor** — edit a chapter's stored HTML with a split source and rendered
-  preview, switch to a source-only or preview-only view, and use the formatting
-  toolbar for bold, italic, headings, paragraphs, quotes and links. Saving
-  writes the file and rebuilds the EPUB.
+  preview. Both sides are editable: type raw HTML in the source pane, or click
+  the rendered pane and use the formatting toolbar for bold, italic, headings,
+  paragraphs, quotes and links. Switch to a source-only or preview-only view at
+  any time. Saving writes the file and rebuilds the EPUB.
 - **Logs** — per-area logs (Books, Scheduler, Backup, Web, Errors and crashes).
   The list and the open file refresh when the tab is opened; there is no live
   tail.
@@ -32,14 +37,16 @@ backup and update checks.
   **On launch**. Definitions live in `schedules.json`.
 - **Settings** — fetch delay, rows per page, timezone, notifications, backup
   retention, account username and password. Backup timing and startup fetching
-  belong to the Scheduler, not to Settings.
+  belong to the Scheduler, not to Settings. Backups zip the library plus
+  `Settings.ini`, `web.json` and `schedules.json`, and can be restored with
+  **Import backup**.
 - **About** — version, build time, GitHub links, update check and changelog.
 - **Notifications** — durable task results in the bell menu and toasts, with
   details and links back to the relevant page.
 
 ## Requirements
 
-- Python 3.13 (the launcher in `run.bat` uses `py -3.13`)
+- Python 3.13
 - Or Docker
 
 ## Run locally
@@ -48,17 +55,18 @@ backup and update checks.
 .\run.bat
 ```
 
-`run.bat` creates `.venv` and installs `requirements.txt` on the first run
-(mirroring the JFTools launcher), then starts the app from that environment. The
-app listens on **http://localhost:8098** and opens a browser on Windows. To use
-an existing environment instead, run `py -3.13 -m pip install -r requirements.txt`
-and then `py -3.13 RoyalRips.py`.
-
-You can also run it directly:
+`run.bat` creates `.venv` and installs `requirements.txt` on the first run, then
+starts the app and opens a browser on Windows. To use an existing environment
+instead:
 
 ```powershell
+py -3.13 -m pip install -r requirements.txt
 py -3.13 -m royalrips --host 0.0.0.0 --port 8098
 ```
+
+The app listens on **http://localhost:8098**. The server binds to `0.0.0.0` so
+you can also reach it from other machines on the network; drop `--host 0.0.0.0`
+to listen on localhost only.
 
 On the first run the browser shows a **First run** page. Choose the username and
 a password of at least 8 characters. The password is stored as a scrypt hash in
@@ -290,7 +298,7 @@ py -3.13 -m royalrips.web.run --no-browser
 `release.ps1` tags a release and pushes it:
 
 ```powershell
-.\release.ps1 1.1.0
+.\release.ps1 1.2.0
 ```
 
 The `.github/workflows/release.yml` workflow runs on tags and pushes
@@ -302,12 +310,7 @@ image and creates the GitHub release. Pushes to `main` publish the `edge` tag.
 The web app reads the existing `books.xml`, `chapters.xml`, chapter HTML,
 images, covers, EPUBs, logs, backups and `Settings.ini`. It adds web state next
 to them (`web.json`, `.secret_key`, `schedules.json`, `notifications.json`)
-without rewriting the existing library files. To import a legacy JSON library
-first, run:
-
-```powershell
-py -3.13 scripts\import_library.py
-```
+without rewriting the existing library files.
 
 The purpose of the project remains the same: keep a Royal Road library complete,
 readable and easy to update.

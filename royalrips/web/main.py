@@ -96,6 +96,7 @@ def create_app(config: WebConfig | None = None) -> FastAPI:
     app.add_middleware(
         SessionMiddleware,
         secret_key=config.secret_key,
+        session_cookie="royalrips_session",
         https_only=config.cookie_secure,
         same_site="lax",
         max_age=30 * 24 * 60 * 60,
