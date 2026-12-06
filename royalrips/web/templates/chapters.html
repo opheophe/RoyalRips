@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+{% block title %}Chapters · RoyalRips{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Chapters</h1>
+    <p class="muted page-sub">Manage the chapter list, fetch content and edit the files.</p>
+  </div>
+  <div class="page-actions">
+    <a class="btn" href="/books">Back to books</a>
+    <button id="refresh-list" class="btn-edit" type="button">Refresh list</button>
+    <button id="fetch-missing" class="btn-run" type="button">Fetch missing</button>
+  </div>
+</div>
+
+<div class="card filter-card">
+  <div class="filter-row">
+    <label class="field grow">
+      <span>Book</span>
+      <select id="book-picker"></select>
+    </label>
+    <label class="field grow">
+      <span>Filter chapters</span>
+      <input id="chapter-search" type="text" placeholder="Title or tag" autocomplete="off">
+    </label>
+    <label class="field check">
+      <span>Show hidden</span>
+      <input id="show-hidden" type="checkbox">
+    </label>
+    <span id="chapter-count" class="muted count-chip"></span>
+  </div>
+</div>
+
+<div id="job-panel" class="job-panel" hidden>
+  <div class="job-head">
+    <span id="job-label">Working…</span>
+    <span id="job-percent" class="muted"></span>
+  </div>
+  <div class="progress"><div id="job-fill" class="progress-fill"></div></div>
+  <div class="job-foot">
+    <span id="job-detail" class="muted"></span>
+    <button id="job-cancel" class="mini" type="button">Cancel</button>
+  </div>
+</div>
+
+<div id="chapter-empty" class="card empty-state">
+  <p>Choose a book to see its chapters.</p>
+</div>
+
+<div id="chapter-view" hidden>
+  <section id="chapter-book" class="card book-summary"></section>
+
+  <section class="card selection-card">
+    <div class="selection-bar">
+      <span id="selection-count" class="muted">0 selected</span>
+      <button id="select-all" class="mini" type="button">Select all</button>
+      <button id="select-none" class="mini" type="button">Clear</button>
+      <span class="sep"></span>
+      <button id="fetch-selected" class="mini btn-run" type="button">Fetch selected</button>
+      <button id="hide-selected" class="mini" type="button">Hide</button>
+      <button id="unhide-selected" class="mini" type="button">Unhide</button>
+      <button id="rename-selected" class="mini" type="button">Rename</button>
+      <button id="move-up" class="mini" type="button" title="Move the selected chapter up">↑</button>
+      <button id="move-down" class="mini" type="button" title="Move the selected chapter down">↓</button>
+      <button id="delete-selected" class="mini btn-danger" type="button">Delete</button>
+      <span class="sep"></span>
+      <input id="tag-input" type="text" placeholder="Chapter tag" class="mini-input">
+      <button id="apply-tag" class="mini" type="button">Apply tag</button>
+    </div>
+  </section>
+
+  <section class="card table-card">
+    <div class="table-wrap">
+      <table class="data-table" id="chapters-table">
+        <thead>
+          <tr>
+            <th class="check-col"><input id="check-all" type="checkbox" aria-label="Select all chapters"></th>
+            <th class="num sortable" data-sort="index" title="Click to sort">#</th>
+            <th class="col-title sortable" data-sort="name" title="Click to sort">Chapter</th>
+            <th class="sortable" data-sort="date" title="Click to sort">Date</th>
+            <th class="sortable" data-sort="state" title="Click to sort">State</th>
+            <th class="sortable" data-sort="tag" title="Click to sort">Tag</th>
+          </tr>
+        </thead>
+        <tbody id="chapters-body"></tbody>
+      </table>
+    </div>
+    <div id="chapters-empty" class="empty-state" hidden>
+      <p>No chapters yet. Use “Refresh list” to fetch the chapter list.</p>
+    </div>
+  </section>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="/static/chapters.js?v={{ asset }}"></script>
+{% endblock %}

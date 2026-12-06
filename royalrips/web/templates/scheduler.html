@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Scheduler · RoyalRips{% endblock %}
+{% block mainclass %}page page-wide{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Scheduler</h1>
+    <p class="muted page-sub">Automatic fetch, backup and update checks. Definitions live in schedules.json.</p>
+  </div>
+  <div class="page-actions">
+    <button id="schedule-add" class="primary" type="button">Add schedule</button>
+  </div>
+</div>
+
+<div class="scheduler-grid">
+  <section class="card scheduler-list-card">
+    <h2>Schedules</h2>
+    <div class="table-wrap">
+      <table class="data-table" id="schedules-table">
+        <thead>
+          <tr>
+            <th>Operation</th>
+            <th>Book</th>
+            <th>When</th>
+            <th>Next run</th>
+            <th>Last run</th>
+            <th class="actions-col">Actions</th>
+          </tr>
+        </thead>
+        <tbody id="schedules-body"></tbody>
+      </table>
+    </div>
+    <div id="schedules-empty" class="empty-state" hidden>
+      <p>No schedules yet. Add one to run fetches, backups or update checks automatically.</p>
+    </div>
+  </section>
+
+  <aside class="card operations-card">
+    <h2>Operations</h2>
+    <p class="muted">Each schedule runs one of these operations.</p>
+    <div id="operations-list" class="operations-list"></div>
+  </aside>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="/static/scheduler.js?v={{ asset }}"></script>
+{% endblock %}

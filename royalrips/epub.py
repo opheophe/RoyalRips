@@ -8,8 +8,6 @@ try:
 except ImportError:
     HAS_EPUB = False
 
-from Books import BOOKS_DIR
-
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
 
 
@@ -53,7 +51,7 @@ def _extract_chapter_content(html: str) -> str | None:
 
 
 def _download_images(html: str, book_id: str, chapters_manager) -> str:
-    image_dir = BOOKS_DIR / book_id / "images"
+    image_dir = chapters_manager.root / book_id / "images"
     image_dir.mkdir(parents=True, exist_ok=True)
 
     def _replace(m):
@@ -116,12 +114,12 @@ def generate_epub(book_id: str, chapters: list, book, chapters_manager) -> Path 
         b.set_language("en")
         b.add_author(book.author)
 
-        cover_path = BOOKS_DIR / book_id / "cover.jpg"
+        cover_path = chapters_manager.root / book_id / "cover.jpg"
         if cover_path.exists():
             with open(cover_path, "rb") as f:
                 b.set_cover("cover.jpg", f.read())
 
-        image_dir = BOOKS_DIR / book_id / "images"
+        image_dir = chapters_manager.root / book_id / "images"
         image_map = {}
         if image_dir.exists():
             for img_path in sorted(image_dir.iterdir()):
@@ -179,7 +177,7 @@ def generate_epub(book_id: str, chapters: list, book, chapters_manager) -> Path 
         safe_author = re.sub(r'[\\/:*?"<>|]', "_", book.author)
         safe_title = re.sub(r'[\\/:*?"<>|]', "_", book.title)
         fname = f"{safe_author} - {safe_title}.epub"
-        output = BOOKS_DIR / book_id / fname
+        output = chapters_manager.root / book_id / fname
         epub.write_epub(str(output), b, {})
         return output
     except Exception:

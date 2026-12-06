@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% block title %}Books · RoyalRips{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Books</h1>
+    <p class="muted page-sub">Click a book to select it. Double-click to open its chapters.</p>
+  </div>
+  <div class="page-actions">
+    <button id="fetch-all" class="btn-run" type="button">Check &amp; fetch</button>
+    <button id="add-book" class="primary" type="button">Add book</button>
+  </div>
+</div>
+
+<div id="job-panel" class="job-panel" hidden>
+  <div class="job-head">
+    <span id="job-label">Working…</span>
+    <span id="job-percent" class="muted"></span>
+  </div>
+  <div class="progress"><div id="job-fill" class="progress-fill"></div></div>
+  <div class="job-foot">
+    <span id="job-detail" class="muted"></span>
+    <button id="job-cancel" class="mini" type="button">Cancel</button>
+  </div>
+</div>
+
+<div class="card filter-card">
+  <div class="filter-row">
+    <label class="field grow">
+      <span>Search</span>
+      <input id="search" type="text" placeholder="Title, author or tag" autocomplete="off">
+    </label>
+    <label class="field">
+      <span>Status</span>
+      <select id="filter-status"></select>
+    </label>
+    <label class="field">
+      <span>Badge</span>
+      <select id="filter-badge"></select>
+    </label>
+    <span id="book-count" class="muted count-chip"></span>
+  </div>
+</div>
+
+<div class="books-layout">
+  <section class="card table-card">
+    <div class="table-wrap">
+      <table class="data-table" id="books-table">
+        <thead>
+          <tr>
+            <th class="col-title sortable" data-sort="title" title="Click to sort">Title</th>
+            <th class="sortable" data-sort="author" title="Click to sort">Author</th>
+            <th class="sortable" data-sort="badge" title="Click to sort">Badge</th>
+            <th class="sortable" data-sort="status" title="Click to sort">Status</th>
+            <th class="num sortable" data-sort="chapters" title="Click to sort">Chapters</th>
+            <th class="sortable" data-sort="updated" title="Click to sort">Last update</th>
+          </tr>
+        </thead>
+        <tbody id="books-body"></tbody>
+      </table>
+    </div>
+    <div id="books-empty" class="empty-state" hidden>
+      <p>No books match the current filters.</p>
+    </div>
+    <div id="pager" class="pager" hidden>
+      <button id="books-prev" class="mini" type="button">Previous</button>
+      <span id="page-label" class="muted"></span>
+      <button id="books-next" class="mini" type="button">Next</button>
+    </div>
+  </section>
+
+  <aside id="book-detail" class="card detail-card">
+    <div class="empty-state">
+      <p>Select a book to see details and actions.</p>
+    </div>
+  </aside>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="/static/books.js?v={{ asset }}"></script>
+{% endblock %}

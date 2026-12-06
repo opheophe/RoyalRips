@@ -1,0 +1,16 @@
+services:
+  royalrips:
+    image: ghcr.io/opheophe/royalrips:latest
+    container_name: royalrips
+    ports:
+      - "8098:8098"
+    volumes:
+      - ./data:/data
+    environment:
+      - TZ=Europe/Stockholm
+      - ROYALRIPS_TIMEZONE=Europe/Stockholm
+      # Optional first-run bootstrap. Create the login in the browser instead
+      # when these are left unset.
+      # - ROYALRIPS_USERNAME=admin
+      # - ROYALRIPS_PASSWORD=change-me-now
+    restart: unless-stopped

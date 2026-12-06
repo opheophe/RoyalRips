@@ -1,0 +1,106 @@
+"""About page: build info, project links and update availability."""
+
+from __future__ import annotations
+
+import re
+import time
+
+import httpx
+from fastapi import APIRouter, Depends
+from fastapi.responses import JSONResponse
+
+from .auth import require_login
+from .changelog import latest_releases
+from .version import current_build_time, current_version
+
+router = APIRouter(prefix="/api/about", tags=["about"])
+
+GITHUB_REPO = "opheophe/RoyalRips"
+GITHUB_URL = f"https://github.com/{GITHUB_REPO}"
+RELEASES_URL = f"{GITHUB_URL}/releases"
+_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
+
+_latest_cache: dict = {"ts": 0.0, "data": None}
+_CACHE_TTL = 3600.0
+
+
+def _is_semver(value: str) -> bool:
+    return bool(re.fullmatch(r"v?\d+\.\d+\.\d+", (value or "").strip()))
+
+
+def _parse_version(value: str) -> tuple[int, ...]:
+    parts: list[int] = []
+    for part in value.split("."):
+        digits = "".join(ch for ch in part if ch.isdigit())
+        parts.append(int(digits) if digits else 0)
+    while len(parts) < 3:
+        parts.append(0)
+    return tuple(parts[:3])
+
+
+def _newer(latest: str, current: str) -> bool:
+    if not _is_semver(latest) or not _is_semver(current):
+        return False
+    return _parse_version(latest) > _parse_version(current)
+
+
+async def check_for_updates() -> dict:
+    """Fetch the latest release now and update the cache."""
+    try:
+        async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
+            resp = await client.get(
+                _RELEASES_API, headers={"Accept": "application/vnd.github+json"}
+            )
+            resp.raise_for_status()
+            _latest_cache["data"] = resp.json()
+    except Exception as exc:
+        _latest_cache["ts"] = time.time()
+        return {"ok": False, "error": str(exc), "latest": "", "update_available": False}
+    _latest_cache["ts"] = time.time()
+    return _summary()
+
+
+def _summary() -> dict:
+    data = _latest_cache.get("data") or {}
+    latest = str(data.get("tag_name") or "").lstrip("vV")
+    current = current_version()
+    return {
+        "ok": bool(data),
+        "latest": latest,
+        "current": current,
+        "update_available": _newer(latest, current),
+        "published": data.get("published_at") or "",
+        "url": data.get("html_url") or RELEASES_URL,
+        "name": data.get("name") or (f"v{latest}" if latest else ""),
+        "body": data.get("body") or "",
+    }
+
+
+def _cached_summary() -> dict:
+    if time.time() - float(_latest_cache["ts"]) > _CACHE_TTL:
+        # The page load stays fast; the scheduler refreshes this in the
+        # background, and the Check button forces a refresh.
+        pass
+    return _summary()
+
+
+@router.get("")
+async def about(user: str = Depends(require_login)):
+    summary = _cached_summary()
+    return JSONResponse(
+        {
+            "ok": True,
+            "current": current_version(),
+            "build_time": current_build_time(),
+            "repo": GITHUB_URL,
+            "releases": RELEASES_URL,
+            "latest": summary,
+            "changelog": latest_releases(),
+        }
+    )
+
+
+@router.post("/check")
+async def check(user: str = Depends(require_login)):
+    summary = await check_for_updates()
+    return JSONResponse({"ok": True, "latest": summary, "changelog": latest_releases()})

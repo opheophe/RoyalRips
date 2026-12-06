@@ -1,0 +1,1 @@
+"""RoyalRips web application package."""

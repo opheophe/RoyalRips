@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Logs · RoyalRips{% endblock %}
+{% block mainclass %}page page-wide{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Logs</h1>
+    <p class="muted page-sub">The list and the open file refresh when you open this tab.</p>
+  </div>
+  <div class="page-actions">
+    <button id="logs-refresh" class="btn-edit" type="button">Refresh</button>
+  </div>
+</div>
+
+<div class="logs-layout">
+  <aside class="card logs-sidebar">
+    <div class="file-list-head"><span>Log files</span></div>
+    <div id="log-groups" class="log-groups"></div>
+    <div id="logs-empty" class="empty-state" hidden>
+      <p>No log files yet.</p>
+    </div>
+  </aside>
+
+  <section class="card logs-main">
+    <div class="editor-toolbar">
+      <div class="editor-file">
+        <strong id="log-name">No file selected</strong>
+        <span id="log-meta" class="muted"></span>
+      </div>
+      <div class="editor-actions">
+        <a id="log-download" class="btn" href="#" hidden>Download</a>
+        <button id="log-delete" class="btn-danger" type="button" disabled>Delete</button>
+      </div>
+    </div>
+    <pre id="log-content" class="log-content" tabindex="0">Select a log file on the left.</pre>
+  </section>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="/static/logs.js?v={{ asset }}"></script>
+{% endblock %}

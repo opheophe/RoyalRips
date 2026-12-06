@@ -1,0 +1,146 @@
+"""Durable in-app task notifications.
+
+Long-running actions publish a small result event. The browser polls the API,
+shows new events as toasts and keeps the history in the bell panel. The store is
+bounded and persisted so a result survives a page reload or restart.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import threading
+import time
+from pathlib import Path
+
+MAX_EVENTS = 200
+MAX_AGE_SECONDS = 14 * 24 * 60 * 60
+MAX_MESSAGE_CHARS = 4000
+MAX_DETAIL_LINES = 200
+# A double-submitted action can finish twice with the same result. Suppress an
+# identical event that arrives moments after the first one.
+DEDUPE_SECONDS = 15.0
+KINDS = {"success", "error", "warning", "info"}
+
+
+def _clean(value: object, limit: int) -> str:
+    text = str(value or "").strip()
+    if len(text) > limit:
+        text = text[: limit - 1] + "…"
+    return text
+
+
+class NotificationStore:
+    def __init__(self, path: Path):
+        self.path = Path(path)
+        self._lock = threading.RLock()
+        self._events: list[dict] = []
+        self._next_id = 1
+        self._loaded = False
+
+    def _load(self) -> None:
+        if self._loaded:
+            return
+        self._loaded = True
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        if not isinstance(data, dict):
+            return
+        events = data.get("events")
+        if isinstance(events, list):
+            self._events = [e for e in events if isinstance(e, dict)]
+        try:
+            self._next_id = int(data.get("next_id") or 1)
+        except (TypeError, ValueError):
+            self._next_id = 1
+        if self._events:
+            self._next_id = max(self._next_id, max(int(e.get("id") or 0) for e in self._events) + 1)
+
+    def _save(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_name(f".{self.path.name}.{secrets.token_hex(4)}.tmp")
+        payload = {"next_id": self._next_id, "events": self._events}
+        try:
+            tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            os.replace(tmp, self.path)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+    def _prune(self) -> None:
+        cutoff = time.time() - MAX_AGE_SECONDS
+        self._events = [e for e in self._events if float(e.get("ts") or 0) >= cutoff]
+        self._events = self._events[-MAX_EVENTS:]
+
+    def publish(
+        self,
+        kind: str,
+        title: str,
+        message: str = "",
+        *,
+        page: str = "",
+        details: list[dict] | None = None,
+    ) -> dict:
+        with self._lock:
+            self._load()
+            clean_kind = kind if kind in KINDS else "info"
+            clean_title = _clean(title, 200)
+            clean_message = _clean(message, MAX_MESSAGE_CHARS)
+            now = time.time()
+            for old in reversed(self._events[-20:]):
+                if (
+                    now - float(old.get("ts") or 0) <= DEDUPE_SECONDS
+                    and old.get("kind") == clean_kind
+                    and old.get("title") == clean_title
+                    and old.get("message") == clean_message
+                ):
+                    return old
+            event = {
+                "id": self._next_id,
+                "kind": clean_kind,
+                "title": clean_title,
+                "message": clean_message,
+                "page": _clean(page, 500),
+                "ts": now,
+                "details": [],
+            }
+            self._next_id += 1
+            for item in details or []:
+                if not isinstance(item, dict):
+                    continue
+                text = _clean(item.get("message"), MAX_MESSAGE_CHARS)
+                if not text:
+                    continue
+                event["details"].append(
+                    {
+                        "level": _clean(item.get("level"), 10).upper() or "INFO",
+                        "message": text,
+                    }
+                )
+                if len(event["details"]) >= MAX_DETAIL_LINES:
+                    break
+            self._events.append(event)
+            self._prune()
+            self._save()
+            return event
+
+    def list(self, *, after: int = 0, limit: int = 50, newest: bool = False) -> list[dict]:
+        """Return up to ``limit`` events newer than ``after``.
+
+        ``newest`` selects the tail (used for the initial bell history); polling
+        uses the head so a burst larger than one page is not skipped.
+        """
+        with self._lock:
+            self._load()
+            self._prune()
+            events = [e for e in self._events if int(e.get("id") or 0) > after]
+            count = max(1, min(limit, MAX_EVENTS))
+            return events[-count:] if newest else events[:count]
+
+    def clear(self) -> None:
+        with self._lock:
+            self._load()
+            self._events = []
+            self._save()

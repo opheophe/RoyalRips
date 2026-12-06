@@ -182,4 +182,15 @@ cython_debug/
 books.xml
 Settings.ini
 /Books
+/books
 /build_venv
+/Backups
+/backups
+/logs
+/__pycache__
+/data
+web.json
+schedules.json
+notifications.json
+changelog.json
+.secret_key

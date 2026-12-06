@@ -1,0 +1,116 @@
+{% extends "base.html" %}
+{% block title %}Settings · RoyalRips{% endblock %}
+{% block mainclass %}page page-wide{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Settings</h1>
+    <p class="muted page-sub">Options are stored in Settings.ini next to the library, so existing installs keep their values.</p>
+  </div>
+</div>
+
+<div class="settings-grid">
+  <section class="card">
+    <h2>General</h2>
+    <p class="muted">Fetching, layout and notification behaviour.</p>
+    <form id="settings-form" class="settings-form">
+      <div class="form-grid">
+        <label class="field">
+          <span>Delay between requests (ms)</span>
+          <input id="set-delay" type="number" min="0" step="100">
+        </label>
+        <label class="field">
+          <span>Rows per page</span>
+          <input id="set-rows" type="number" min="10" max="1000" step="10">
+        </label>
+        <label class="field">
+          <span>Timezone</span>
+          <input id="set-timezone" type="text" placeholder="Europe/Stockholm" list="timezone-list">
+          <datalist id="timezone-list">
+            <option value="Europe/Stockholm"></option>
+            <option value="Europe/London"></option>
+            <option value="Europe/Berlin"></option>
+            <option value="America/New_York"></option>
+            <option value="America/Chicago"></option>
+            <option value="America/Los_Angeles"></option>
+            <option value="UTC"></option>
+          </datalist>
+        </label>
+      </div>
+      <div class="check-grid">
+        <label class="check-row"><input id="set-notifications" type="checkbox"><span>Show in-app notifications</span></label>
+        <label class="check-row"><input id="set-see-hidden" type="checkbox"><span>Show hidden chapters by default</span></label>
+        <label class="check-row"><input id="set-show-preview" type="checkbox"><span>Enable the chapter preview</span></label>
+      </div>
+      <h3 class="subhead">Backups</h3>
+      <p class="muted">Backup timing lives on the Scheduler tab. This setting keeps the newest archives.</p>
+      <div class="form-grid">
+        <label class="field">
+          <span>Backups to keep</span>
+          <input id="set-backup-keep" type="number" min="1" step="1">
+        </label>
+      </div>
+      <div class="row">
+        <button id="settings-save" class="primary" type="submit">Save settings</button>
+      </div>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>Account</h2>
+    <p class="muted">The login for this RoyalRips install.</p>
+    <form id="username-form" class="settings-form">
+      <label class="field">
+        <span>Username</span>
+        <input id="account-username" type="text" autocomplete="username">
+      </label>
+      <label class="field">
+        <span>Current password</span>
+        <input id="username-password" type="password" autocomplete="current-password">
+      </label>
+      <div class="row">
+        <button class="btn-edit" type="submit">Change username</button>
+      </div>
+    </form>
+
+    <h3 class="subhead">Change password</h3>
+    <form id="password-form" class="settings-form">
+      <label class="field">
+        <span>Current password</span>
+        <input id="password-current" type="password" autocomplete="current-password">
+      </label>
+      <div class="form-grid">
+        <label class="field">
+          <span>New password</span>
+          <input id="password-new" type="password" minlength="8" autocomplete="new-password">
+        </label>
+        <label class="field">
+          <span>Confirm new password</span>
+          <input id="password-confirm" type="password" minlength="8" autocomplete="new-password">
+        </label>
+      </div>
+      <div class="row">
+        <button class="primary" type="submit">Change password</button>
+      </div>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>Storage</h2>
+    <p class="muted">Where the library and state files live.</p>
+    <div id="storage-info" class="kv-list"></div>
+  </section>
+
+  <section class="card">
+    <h2>Backups</h2>
+    <p class="muted" id="backup-last">No backups yet.</p>
+    <div class="row">
+      <button id="backup-now" class="btn-run" type="button">Create backup now</button>
+    </div>
+    <div id="backup-list" class="backup-list"></div>
+  </section>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="/static/settings.js?v={{ asset }}"></script>
+{% endblock %}

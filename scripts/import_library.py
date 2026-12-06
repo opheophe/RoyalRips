@@ -7,7 +7,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from Books import BooksManager, ChaptersManager, Book, Chapter, fetch_book_info, fetch_cover_image
+from royalrips.models import Book, Chapter
+from royalrips.scrape import fetch_book_info, fetch_cover_image
+from royalrips.storage import BooksManager, ChaptersManager
 
 LIBRARY_FILE = Path("books/library.json")
 BOOKS_DIR = Path("books")

@@ -1,0 +1,190 @@
+import pytest
+
+from royalrips.fetch import FetchJob
+from royalrips.models import Book, Chapter
+from royalrips.storage import BooksManager, ChaptersManager
+
+
+def chapter(name, url, fetched=False, hidden=False, date=""):
+    return Chapter(name=name, date=date, url=url, fetched=fetched, hidden=hidden)
+
+
+@pytest.fixture
+def store(tmp_path):
+    return BooksManager(root=tmp_path), ChaptersManager(root=tmp_path)
+
+
+def make_job(store, **kwargs):
+    books, chapters = store
+    defaults = {
+        "list_fetcher": lambda url: [],
+        "chapter_fetcher": lambda url, book_id, chapter_url, cm: None,
+        "info_fetcher": lambda url: {},
+        "epub_writer": lambda *args: "fake.epub",
+        "sleep": lambda _seconds: None,
+    }
+    defaults.update(kwargs)
+    return FetchJob(books, chapters, 0, **defaults)
+
+
+def test_fetches_missing_chapters_and_regenerates_epub(store):
+    books, chapters = store
+    book = Book(url="u", id="b1", title="Book", author="Author")
+    books.add_book(book)
+    chapters.save_chapters("b1", [chapter("a", "u1", fetched=True), chapter("b", "u2")])
+
+    def chapter_fetcher(url, book_id, chapter_url, cm):
+        cm.save_chapter_html(book_id, chapter_url, "<p>x</p>")
+        return "<p>x</p>"
+
+    epubs = []
+    job = make_job(
+        store,
+        list_fetcher=lambda url: [chapter("a", "u1", fetched=True), chapter("b", "u2")],
+        chapter_fetcher=chapter_fetcher,
+        info_fetcher=lambda url: {"badge": "Ongoing", "tags": ["Fantasy"]},
+        epub_writer=lambda *args: epubs.append(args) or "fake.epub",
+    )
+
+    result = job.run([book])
+
+    assert result.chapters_fetched == 1
+    assert result.chapters_failed == 0
+    assert result.session_fetched == {"b1"}
+    assert len(epubs) == 1
+
+    stored = chapters.get_chapters("b1")
+    assert all(c.fetched for c in stored)
+
+    reloaded = books.get_book("b1")
+    assert reloaded.chapters_fetched == 2
+    assert reloaded.chapters_found == 2
+    assert reloaded.badge == "Ongoing"
+    assert reloaded.tags == ["Fantasy"]
+
+
+def test_new_chapters_bump_counters_and_report_detail(store):
+    books, chapters = store
+    book = Book(url="u", id="b1", title="Book")
+    books.add_book(book)
+    chapters.save_chapters("b1", [chapter("a", "u1")])
+
+    progress = []
+    job = make_job(
+        store,
+        list_fetcher=lambda url: [chapter("a", "u1"), chapter("b", "u2", date="2024-05-05")],
+    )
+
+    result = job.run([book], on_progress=progress.append)
+
+    assert result.books_updated == 1
+    assert len(chapters.get_chapters("b1")) == 2
+
+    reloaded = books.get_book("b1")
+    assert reloaded.chapters_found == 2
+    assert reloaded.last_server_update == "2024-05-05"
+
+    list_progress = [p for p in progress if p.phase == "list"]
+    assert list_progress[0].detail == "1 new chapter(s) found"
+
+
+def test_failed_chapter_is_counted_and_skips_epub(store):
+    books, chapters = store
+    book = Book(url="u", id="b1")
+    books.add_book(book)
+    chapters.save_chapters("b1", [chapter("a", "u1")])
+
+    epubs = []
+    job = make_job(
+        store,
+        chapter_fetcher=lambda *args: None,
+        epub_writer=lambda *args: epubs.append(args) or "fake.epub",
+    )
+
+    result = job.run([book])
+
+    assert result.chapters_failed == 1
+    assert result.chapters_fetched == 0
+    assert result.session_fetched == set()
+    assert epubs == []
+
+
+def test_cancel_mid_fetch_saves_what_was_fetched(store):
+    books, chapters = store
+    book = Book(url="u", id="b1")
+    books.add_book(book)
+    chapters.save_chapters("b1", [chapter("a", "u1"), chapter("b", "u2")])
+
+    calls = {"n": 0}
+
+    def chapter_fetcher(url, book_id, chapter_url, cm):
+        cm.save_chapter_html(book_id, chapter_url, "<p>x</p>")
+        calls["n"] += 1
+        return "<p>x</p>"
+
+    job = make_job(
+        store,
+        chapter_fetcher=chapter_fetcher,
+        should_cancel=lambda: calls["n"] >= 1,
+    )
+
+    result = job.run([book])
+
+    assert result.chapters_fetched == 1
+    assert chapters.get_chapters("b1")[0].fetched is True
+    assert books.get_book("b1").chapters_fetched == 1
+
+
+def test_sleeps_between_items_but_not_after_last(store):
+    books, chapters = store
+    b1 = Book(url="u1", id="b1")
+    b2 = Book(url="u2", id="b2")
+    books.add_book(b1)
+    books.add_book(b2)
+    chapters.save_chapters("b1", [chapter("a", "u1"), chapter("b", "u2")])
+
+    sleeps = []
+    job = FetchJob(
+        books,
+        chapters,
+        500,
+        list_fetcher=lambda url: [],
+        chapter_fetcher=lambda *args: None,
+        info_fetcher=lambda url: {},
+        epub_writer=lambda *args: None,
+        sleep=sleeps.append,
+    )
+
+    job.run([b1, b2])
+
+    # 1 gap between the two books, 1 gap between the two chapter attempts.
+    assert sleeps == [0.5, 0.5]
+
+
+def test_epub_error_isolated_to_that_book(store):
+    books, chapters = store
+    book = Book(url="u", id="b1")
+    books.add_book(book)
+    chapters.save_chapters("b1", [chapter("a", "u1")])
+
+    def epub_writer(*args):
+        raise RuntimeError("boom")
+
+    job = make_job(
+        store,
+        chapter_fetcher=lambda url, book_id, chapter_url, cm: "<p>x</p>",
+        epub_writer=epub_writer,
+    )
+
+    result = job.run([book])
+
+    assert result.chapters_fetched == 1
+    assert any("EPUB error" in message for _, message in result.errors)
+    assert books.get_book("b1").chapters_fetched == 1
+
+
+def test_empty_targets_is_a_no_op(store):
+    job = make_job(store)
+    result = job.run([])
+    assert result.chapters_fetched == 0
+    assert result.errors == []

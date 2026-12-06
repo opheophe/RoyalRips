@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>First run · RoyalRips</title>
+  <link rel="icon" href="/resources/icon.png">
+  <link rel="stylesheet" href="/static/app-base.css?v={{ asset }}">
+  <link rel="stylesheet" href="/static/app-components.css?v={{ asset }}">
+  <link rel="stylesheet" href="/static/royalrips.css?v={{ asset }}">
+</head>
+<body class="login-body">
+  <div class="login-box">
+    <div class="brand">
+      <img class="brand-logo" src="/resources/icon.png" alt="">
+      <span>RoyalRips</span>
+    </div>
+    <h1>First run</h1>
+    <p class="muted">Choose the login for this RoyalRips install. You can change it later in Settings.</p>
+    <form method="post" action="/setup">
+      <label for="username">Username</label>
+      <input id="username" name="username" type="text" autocomplete="username" autofocus required>
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="new-password" minlength="8" required>
+      <p class="hint">At least 8 characters.</p>
+      <label for="confirm_password">Confirm password</label>
+      <input id="confirm_password" name="confirm_password" type="password" autocomplete="new-password" minlength="8" required>
+      {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+      <div class="row">
+        <button class="primary" type="submit">Create login</button>
+      </div>
+    </form>
+  </div>
+</body>
+</html>

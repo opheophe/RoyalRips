@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}RoyalRips{% endblock %}</title>
+  <link rel="icon" href="/resources/icon.png">
+  <link rel="stylesheet" href="/static/app-base.css?v={{ asset }}">
+  <link rel="stylesheet" href="/static/app-components.css?v={{ asset }}">
+  <link rel="stylesheet" href="/static/app-tables.css?v={{ asset }}">
+  <link rel="stylesheet" href="/static/app-notifications.css?v={{ asset }}">
+  <link rel="stylesheet" href="/static/royalrips.css?v={{ asset }}">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/books">
+      <img class="brand-logo" src="/resources/icon.png" alt="">
+      <span>RoyalRips</span>
+    </a>
+    <nav aria-label="Main">
+      <a href="/books" class="{% if active == 'books' %}active{% endif %}">
+        <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5z"/><path d="M4 18.5V5.5"/><path d="M8 7h8M8 11h6"/></svg>
+        <span>Books</span>
+      </a>
+      <a href="/chapters" class="{% if active == 'chapters' %}active{% endif %}">
+        <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16H5z"/><path d="M9 4v16M12 8h4M12 12h4"/></svg>
+        <span>Chapters</span>
+      </a>
+      <a href="/editor" class="{% if active == 'editor' %}active{% endif %}">
+        <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M14 4l6 6"/></svg>
+        <span>Editor</span>
+      </a>
+      <a href="/logs" class="{% if active == 'logs' %}active{% endif %}">
+        <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4M9 12h7M9 16h7M9 8h2"/></svg>
+        <span>Logs</span>
+      </a>
+      <a href="/scheduler" class="{% if active == 'scheduler' %}active{% endif %}">
+        <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M9 3h6"/></svg>
+        <span>Scheduler</span>
+      </a>
+      <a href="/settings" class="{% if active == 'settings' %}active{% endif %}">
+        <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1l2-1.5-2-3.5-2.4 1a7 7 0 0 0-1.7-1L14.5 3h-4l-.4 2.5a7 7 0 0 0-1.7 1L6 5.5 4 9l2 1.5a7 7 0 0 0 0 2L4 14l2 3.5 2.4-1a7 7 0 0 0 1.7 1l.4 2.5h4l.4-2.5a7 7 0 0 0 1.7-1l2.4 1 2-3.5-2-1.5c.1-.3.1-.7.1-1z"/></svg>
+        <span>Settings</span>
+      </a>
+      <a href="/about" class="{% if active == 'about' %}active{% endif %}">
+        <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg>
+        <span>About</span>
+      </a>
+    </nav>
+    <div class="topbar-tools">
+      <button id="notif-bell" class="notif-bell" type="button" aria-label="Notifications" aria-expanded="false" title="Notifications">
+        <svg class="bell-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 1 0-12 0c0 6-2 7-2 7h16s-2-1-2-7"/><path d="M10 20a2.2 2.2 0 0 0 4 0"/></svg>
+        <span id="notif-badge" class="notif-badge" hidden>0</span>
+      </button>
+      <form method="post" action="/logout" class="inline">
+        <button type="submit" class="link" title="Log out">Log out</button>
+      </form>
+    </div>
+  </header>
+
+  <main class="{% block mainclass %}page{% endblock %}">
+    {% block content %}{% endblock %}
+  </main>
+
+  <div id="notif-panel" class="notif-panel" hidden>
+    <div class="notif-panel-head">
+      <strong>Notifications</strong>
+      <button id="notif-panel-close" class="notif-panel-close" type="button" aria-label="Close notifications" title="Close">×</button>
+    </div>
+    <div id="notif-list" class="notif-list"></div>
+  </div>
+
+  <div id="notif-detail" class="notif-detail" hidden>
+    <div class="notif-detail-card" role="dialog" aria-modal="true" aria-labelledby="notif-detail-title">
+      <div class="notif-detail-head">
+        <span id="notif-detail-dot" class="notif-detail-dot" aria-hidden="true"></span>
+        <h2 id="notif-detail-title" class="notif-detail-title">Notification</h2>
+        <button id="notif-detail-close" class="notif-panel-close" type="button" aria-label="Close details" title="Close">×</button>
+      </div>
+      <div id="notif-detail-meta" class="notif-detail-meta"></div>
+      <div id="notif-detail-message" class="notif-detail-message" hidden></div>
+      <div id="notif-detail-section" class="notif-detail-section">
+        <div class="notif-detail-section-head">
+          <span>Details</span>
+          <span id="notif-detail-count"></span>
+        </div>
+        <div id="notif-detail-log" class="notif-detail-log"></div>
+      </div>
+      <div id="notif-detail-actions" class="notif-detail-actions"></div>
+    </div>
+  </div>
+
+  <div id="modal-root"></div>
+
+  <script src="/static/app-core.js?v={{ asset }}"></script>
+  <script src="/static/app-royalrips.js?v={{ asset }}"></script>
+  <script src="/static/app-notifications.js?v={{ asset }}"></script>
+  <script>
+    document.addEventListener("DOMContentLoaded", function () {
+      if (window.jfNotifInit) jfNotifInit();
+    });
+  </script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

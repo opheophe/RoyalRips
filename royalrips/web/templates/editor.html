@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}Editor · RoyalRips{% endblock %}
+{% block mainclass %}page page-wide{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Editor</h1>
+    <p class="muted page-sub">Edit a chapter's HTML with a live rendered preview. Saving rebuilds the EPUB.</p>
+  </div>
+  <div class="page-actions">
+    <a class="btn" href="/chapters" id="editor-chapters-link">Chapters</a>
+    <button id="editor-rebuild" class="btn-edit" type="button">Rebuild EPUB</button>
+  </div>
+</div>
+
+<div class="editor-layout">
+  <aside class="card editor-sidebar">
+    <label class="field">
+      <span>Book</span>
+      <select id="editor-book"></select>
+    </label>
+
+    <div class="file-list-head">
+      <span>Chapter files</span>
+      <span id="editor-file-count" class="muted"></span>
+    </div>
+    <div id="editor-file-list" class="file-list"></div>
+
+    <div id="editor-missing-wrap" class="missing-wrap" hidden>
+      <div class="file-list-head"><span>Missing files</span></div>
+      <div id="editor-missing-list" class="file-list"></div>
+    </div>
+  </aside>
+
+  <section class="card editor-main">
+    <div class="editor-toolbar">
+      <div class="editor-file">
+        <strong id="editor-file-name">No file selected</strong>
+        <span id="editor-dirty" class="muted" hidden>· unsaved changes</span>
+      </div>
+      <div class="editor-actions">
+        <div class="view-switch" role="group" aria-label="Editor view">
+          <button id="editor-view-split" type="button" class="active">Split</button>
+          <button id="editor-view-source" type="button">Source</button>
+          <button id="editor-view-preview" type="button">Preview</button>
+        </div>
+        <button id="editor-save" class="primary" type="button" disabled>Save</button>
+      </div>
+    </div>
+    <div id="editor-format" class="editor-format" aria-label="Formatting">
+      <button type="button" data-format="strong" class="fmt-strong" title="Bold">B</button>
+      <button type="button" data-format="em" class="fmt-em" title="Italic">I</button>
+      <button type="button" data-format="h2" title="Heading 2">H2</button>
+      <button type="button" data-format="h3" title="Heading 3">H3</button>
+      <button type="button" data-format="p" title="Paragraph">P</button>
+      <button type="button" data-format="blockquote" title="Quote">Quote</button>
+      <button type="button" data-format="link" title="Link">Link</button>
+    </div>
+    <div id="editor-empty" class="empty-state">
+      <p>Choose a book and a chapter file to start editing.</p>
+    </div>
+    <div id="editor-panes" class="editor-panes view-split" hidden>
+      <textarea id="editor-text" class="editor-text" spellcheck="false" wrap="off" disabled></textarea>
+      <div id="editor-render" class="editor-render chapter-content">
+        <p class="muted">The rendered chapter appears here.</p>
+      </div>
+    </div>
+    <div class="editor-status">
+      <span id="editor-cursor" class="muted">Ln 1, Col 1</span>
+      <span id="editor-chars" class="muted"></span>
+    </div>
+  </section>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="/static/editor.js?v={{ asset }}"></script>
+{% endblock %}

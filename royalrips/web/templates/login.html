@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in · RoyalRips</title>
+  <link rel="icon" href="/resources/icon.png">
+  <link rel="stylesheet" href="/static/app-base.css?v={{ asset }}">
+  <link rel="stylesheet" href="/static/app-components.css?v={{ asset }}">
+  <link rel="stylesheet" href="/static/royalrips.css?v={{ asset }}">
+</head>
+<body class="login-body">
+  <div class="login-box">
+    <div class="brand">
+      <img class="brand-logo" src="/resources/icon.png" alt="">
+      <span>RoyalRips</span>
+    </div>
+    <h1>Sign in</h1>
+    <p class="muted">Your library is waiting.</p>
+    <form method="post" action="/login">
+      <label for="username">Username</label>
+      <input id="username" name="username" type="text" autocomplete="username" autofocus required>
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required>
+      {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+      <div class="row">
+        <button class="primary" type="submit">Sign in</button>
+      </div>
+    </form>
+  </div>
+</body>
+</html>

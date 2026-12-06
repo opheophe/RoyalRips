@@ -1,0 +1,255 @@
+"""Web API and page smoke tests using a temporary data folder."""
+
+from __future__ import annotations
+
+import pytest
+from fastapi.testclient import TestClient
+
+from royalrips import logs
+from royalrips.fetch import FetchResult
+from royalrips.web.config import WebConfig
+from royalrips.web.jobs import Job
+from royalrips.web.main import create_app
+
+
+@pytest.fixture
+def app(tmp_path, monkeypatch):
+    monkeypatch.setattr(logs.paths, "LOGS_DIR", tmp_path / "logs")
+    config = WebConfig(data_dir=tmp_path)
+    return create_app(config)
+
+
+@pytest.fixture
+def client(app):
+    with TestClient(app) as test_client:
+        response = test_client.post(
+            "/setup",
+            data={
+                "username": "tester",
+                "password": "hunter2hunter2",
+                "confirm_password": "hunter2hunter2",
+            },
+            follow_redirects=False,
+        )
+        assert response.status_code == 303
+        yield test_client
+
+
+def login(client: TestClient, username: str = "tester", password: str = "hunter2hunter2"):
+    response = client.post(
+        "/setup",
+        data={"username": username, "password": password, "confirm_password": password},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    return client
+
+
+def test_existing_install_is_not_seeded(tmp_path):
+    (tmp_path / "web.json").write_text("{}", encoding="utf-8")
+    config = WebConfig(data_dir=tmp_path)
+    assert config.is_new is False
+    create_app(config)
+    assert not (tmp_path / "schedules.json").exists()
+
+
+def test_first_run_setup_and_login(app):
+    client = TestClient(app)
+    response = client.get("/", follow_redirects=False)
+    assert response.status_code == 307
+    assert response.headers["location"] == "/setup"
+
+    setup_page = client.get("/setup")
+    assert setup_page.status_code == 200
+    assert "First run" in setup_page.text
+
+    created = client.post(
+        "/setup",
+        data={"username": "alice", "password": "longpassword", "confirm_password": "longpassword"},
+        follow_redirects=False,
+    )
+    assert created.status_code == 303
+    assert created.headers["location"] == "/books"
+
+    assert app.state.royalrips.config.check_credentials("alice", "longpassword")
+    assert not app.state.royalrips.config.needs_setup
+
+    client.post("/logout", follow_redirects=False)
+    bad = client.post(
+        "/login",
+        data={"username": "alice", "password": "wrong"},
+        follow_redirects=False,
+    )
+    assert bad.status_code == 401
+
+    good = client.post(
+        "/login",
+        data={"username": "alice", "password": "longpassword"},
+        follow_redirects=False,
+    )
+    assert good.status_code == 303
+    assert good.headers["location"] == "/books"
+
+
+def test_pages_and_api_require_login(client):
+    for path in ("/books", "/chapters", "/editor", "/logs", "/settings", "/about", "/scheduler"):
+        assert client.get(path).status_code == 200
+
+    assert client.get("/api/books").status_code == 200
+
+    anonymous = TestClient(client.app)
+    unauthorized = anonymous.get("/api/books")
+    assert unauthorized.status_code == 401
+
+    redirect = anonymous.get("/books", follow_redirects=False)
+    assert redirect.status_code == 307
+    assert redirect.headers["location"] == "/login"
+
+
+def test_book_crud_and_status(client):
+    created = client.post(
+        "/api/books",
+        json={
+            "url": "https://www.royalroad.com/fiction/1/example",
+            "title": "Example",
+            "author": "Author",
+            "tags": ["Fantasy", "Adventure"],
+            "status": "Active",
+            "badge": "Ongoing",
+            "fetch_info": False,
+        },
+    )
+    assert created.status_code == 201
+    book = created.json()["book"]
+    assert book["title"] == "Example"
+    assert book["tags"] == ["Fantasy", "Adventure"]
+
+    listing = client.get("/api/books").json()
+    assert listing["statuses"] == ["Active", "Complete", "Inactive", "Deleted"]
+    assert "Ongoing" in listing["badges"]
+    assert len(listing["books"]) == 1
+
+    updated = client.put(
+        f"/api/books/{book['id']}",
+        json={"title": "Renamed", "badge": "Completed"},
+    )
+    assert updated.status_code == 200
+    assert updated.json()["book"]["title"] == "Renamed"
+    assert updated.json()["book"]["badge"] == "Completed"
+
+    cycled = client.post(f"/api/books/{book['id']}/status", json={})
+    assert cycled.json()["book"]["status"] == "Complete"
+
+    deleted = client.delete(f"/api/books/{book['id']}")
+    assert deleted.status_code == 200
+    assert client.get("/api/books").json()["books"] == []
+
+
+def test_notifications_api(client):
+    state = client.app.state.royalrips
+    event = state.notifications.publish("success", "Done", "The task finished.", page="/books")
+
+    listing = client.get("/api/notifications?limit=10").json()
+    assert listing["latest"] == event["id"]
+    assert listing["events"][0]["title"] == "Done"
+    assert listing["events"][0]["page"] == "/books"
+
+    one = client.get(f"/api/notifications/{event['id']}")
+    assert one.status_code == 200
+    assert one.json()["event"]["message"] == "The task finished."
+
+    assert client.get("/api/notifications/9999").status_code == 404
+    assert client.post("/api/notifications/clear").status_code == 200
+    assert client.get("/api/notifications").json()["events"] == []
+
+
+def test_fetch_job_publishes_one_notification_with_details(client):
+    state = client.app.state.royalrips
+    job = Job(id="job-test", kind="fetch")
+    job.logs = [{"level": "INFO", "message": "Checked Example: 2 new chapter(s)", "ts": 1.0}]
+    result = FetchResult(books_updated=1, chapters_fetched=2)
+
+    # Calling the publisher twice must not create a second event.
+    state.jobs._publish(job, result)
+    state.jobs._publish(job, result)
+
+    events = client.get("/api/notifications?limit=20").json()["events"]
+    relevant = [event for event in events if event["title"] == "Check and fetch finished"]
+    assert len(relevant) == 1
+    assert relevant[0]["details"][0]["message"] == "Checked Example: 2 new chapter(s)"
+
+
+def test_identical_notifications_are_deduped(client):
+    state = client.app.state.royalrips
+    first = state.notifications.publish("success", "Done", "The task finished.")
+    second = state.notifications.publish("success", "Done", "The task finished.")
+    assert first["id"] == second["id"]
+    events = client.get("/api/notifications?limit=20").json()["events"]
+    assert len([event for event in events if event["title"] == "Done"]) == 1
+
+
+def test_settings_and_scheduler_api(client):
+    settings = client.get("/api/settings")
+    assert settings.status_code == 200
+    assert settings.json()["settings"]["delay"] == 2000
+
+    saved = client.put(
+        "/api/settings",
+        json={"delay": 500, "rows_per_page": 50, "timezone": "UTC"},
+    )
+    assert saved.status_code == 200
+    assert saved.json()["settings"]["delay"] == 500
+    assert saved.json()["settings"]["rows_per_page"] == 50
+
+    schedules = client.get("/api/schedules").json()
+    operations = {item["id"] for item in schedules["operations"]}
+    assert {"fetch_all", "fetch_book", "backup", "check_updates"} <= operations
+
+    # A brand-new install is seeded with the three recommended schedules.
+    seeded = {job["operation"]: job for job in schedules["jobs"]}
+    assert set(seeded) == {"backup", "fetch_all", "check_updates"}
+    assert seeded["backup"]["frequency"] == "daily"
+    assert (seeded["backup"]["hour"], seeded["backup"]["minute"]) == (2, 0)
+    assert seeded["fetch_all"]["frequency"] == "daily"
+    assert (seeded["fetch_all"]["hour"], seeded["fetch_all"]["minute"]) == (3, 0)
+    assert seeded["check_updates"]["frequency"] == "minutes"
+    assert seeded["check_updates"]["interval"] == 30
+
+    added = client.post(
+        "/api/schedules",
+        json={"operation": "backup", "frequency": "daily", "hour": 3, "minute": 30},
+    )
+    assert added.status_code == 201
+    job = added.json()["schedule"]
+    assert job["frequency"] == "daily"
+
+    listed = client.get("/api/schedules").json()["jobs"]
+    assert len(listed) == 4
+    assert any(item["id"] == job["id"] for item in listed)
+
+    removed = client.delete(f"/api/schedules/{job['id']}")
+    assert removed.status_code == 200
+    assert len(client.get("/api/schedules").json()["jobs"]) == 3
+
+
+def test_logs_api(client):
+    client.app.state.royalrips.config.username = "tester"
+    logs.log_web("hello from the test")
+
+    listing = client.get("/api/logs").json()["groups"]
+    assert "Web" in listing
+    name = listing["Web"][0]["name"]
+
+    content = client.get(f"/api/logs/{name}")
+    assert content.status_code == 200
+    assert "hello from the test" in content.json()["content"]
+
+    assert client.get(f"/api/logs/{name}/download").status_code == 200
+    assert client.delete(f"/api/logs/{name}").status_code == 200
+    assert client.get(f"/api/logs/{name}").status_code == 404
+
+
+def test_healthz(client):
+    response = client.get("/healthz")
+    assert response.status_code == 200
+    assert response.json()["ok"] is True

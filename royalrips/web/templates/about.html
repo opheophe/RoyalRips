@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}About · RoyalRips{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>About</h1>
+    <p class="muted page-sub">Build information, updates and release history.</p>
+  </div>
+  <div class="page-actions">
+    <button id="update-check" class="btn-edit" type="button">Check for updates</button>
+  </div>
+</div>
+
+<div class="about-grid">
+  <section class="card about-hero">
+    <img class="about-logo" src="/resources/icon.png" alt="">
+    <div>
+      <h2>RoyalRips</h2>
+      <p class="muted">A self-hosted Royal Road library manager.</p>
+      <div class="detail-pills">
+        <span id="about-version" class="badge-chip">dev</span>
+        <span id="about-build" class="muted"></span>
+      </div>
+      <p class="about-links">
+        <a id="about-repo" href="https://github.com/opheophe/RoyalRips" target="_blank" rel="noopener">GitHub repository</a>
+        <span class="sep"></span>
+        <a id="about-releases" href="https://github.com/opheophe/RoyalRips/releases" target="_blank" rel="noopener">Releases</a>
+      </p>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Updates</h2>
+    <div id="update-status" class="update-status muted">Not checked yet.</div>
+    <div id="update-release" class="update-release" hidden></div>
+  </section>
+
+  <section class="card about-changelog">
+    <h2>Changelog</h2>
+    <div id="changelog" class="changelog-list"></div>
+  </section>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="/static/about.js?v={{ asset }}"></script>
+{% endblock %}
