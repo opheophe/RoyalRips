@@ -9,7 +9,7 @@ import zipfile
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 
 from .. import logs
 from ..backup import create_backup, last_backup_date
@@ -164,6 +164,17 @@ async def delete_backup(name: str, request: Request, user: str = Depends(require
         raise HTTPException(status_code=404, detail="Backup not found")
     path.unlink()
     return JSONResponse({"ok": True, "backups": _backups(state.config)})
+
+
+@router.get("/backup/{name}/download")
+async def download_backup(name: str, request: Request, user: str = Depends(require_login)):
+    state = get_state(request)
+    if Path(name).name != name or not name.endswith(".zip"):
+        raise HTTPException(status_code=400, detail="Invalid backup name")
+    path = state.config.backup_dir / name
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Backup not found")
+    return FileResponse(path, media_type="application/zip", filename=name)
 
 
 _ALLOWED_IMPORT = ("Settings.ini", "web.json", "schedules.json")

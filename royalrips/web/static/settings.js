@@ -68,9 +68,16 @@ function renderBackups(backups) {
       text: fmtBytes(backup.size) + " · " + new Date(backup.modified * 1000).toLocaleString(),
     }));
     row.appendChild(info);
+    const actions = el("div", { class: "backup-actions" });
+    actions.appendChild(el("a", {
+      class: "btn mini",
+      href: "/api/settings/backup/" + encodeURIComponent(backup.name) + "/download",
+      text: "Download backup",
+    }));
     const del = el("button", { type: "button", class: "mini btn-danger", text: "Delete" });
     del.addEventListener("click", () => deleteBackup(backup.name));
-    row.appendChild(del);
+    actions.appendChild(del);
+    row.appendChild(actions);
     host.appendChild(row);
   });
 }
