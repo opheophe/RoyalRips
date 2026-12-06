@@ -221,12 +221,21 @@ class JobRegistry:
                 job.current = index
                 job.total = len(chapters)
                 job.label = chapter.name
-                content = epub_fetch_chapter(chapter.url, book.id, chapter.url, self.chapters)
+                reason = ""
+                try:
+                    content = epub_fetch_chapter(chapter.url, book.id, chapter.url, self.chapters)
+                except Exception as exc:
+                    content = None
+                    reason = str(exc) or "unknown error"
                 if content is None:
                     failed += 1
-                    errors.append(f"{chapter.name}: could not be fetched")
+                    errors.append(f"{chapter.name}: {reason or 'could not be fetched'}")
                     job.detail = "failed"
-                    self._log(job, "ERROR", f"Could not fetch chapter: {chapter.name}")
+                    self._log(
+                        job,
+                        "ERROR",
+                        f"Could not fetch chapter {chapter.name}: {reason or 'could not be fetched'}",
+                    )
                 else:
                     fetched += 1
                     ok_urls.add(chapter.url)
@@ -342,10 +351,13 @@ class JobRegistry:
             parts.append(f"{result.books_deleted} book(s) marked Deleted")
         if result.chapters_failed:
             parts.append(f"{result.chapters_failed} chapter(s) failed")
-        kind = "warning" if result.errors else "success"
+        if result.errors:
+            parts.append(f"{len(result.errors)} error(s)")
+        kind = "error" if result.errors else "success"
+        title = "Check and fetch finished with errors" if result.errors else "Check and fetch finished"
         self.notifications.publish(
             kind,
-            "Check and fetch finished",
+            title,
             ", ".join(parts) + ".",
             page="/books",
             details=details,

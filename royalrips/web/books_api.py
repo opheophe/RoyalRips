@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, JSONResponse
 
 from ..epub import generate_epub
 from ..models import BADGES, NEXT_STATUS, STATUSES, Book, Chapter
-from ..scrape import BookGone, fetch_book_info, fetch_cover_image
+from ..scrape import BookGone, ScrapeError, fetch_book_info, fetch_cover_image
 from .auth import require_login
 from .deps import book_json, clean_tags, find_book, request_delay
 from .state import get_state
@@ -101,13 +101,16 @@ async def add_book(request: Request, user: str = Depends(require_login)):
         raise HTTPException(status_code=409, detail="That book is already in the library")
 
     info: dict = {}
+    warning = ""
     if payload.get("fetch_info", True):
         try:
             info = await asyncio.to_thread(fetch_book_info, url)
         except BookGone:
             raise HTTPException(status_code=404, detail="Royal Road returned 404 for that URL")
-        except Exception:
-            info = {}
+        except ScrapeError as exc:
+            warning = str(exc)
+        except Exception as exc:
+            warning = f"Could not fetch book info: {exc}"
 
     title = str(payload.get("title") or info.get("title") or "").strip()
     author = str(payload.get("author") or info.get("author") or "").strip()
@@ -130,7 +133,10 @@ async def add_book(request: Request, user: str = Depends(require_login)):
             book.has_cover = True
 
     state.books.add_book(book)
-    return JSONResponse({"ok": True, "book": book_json(state, book)}, status_code=201)
+    return JSONResponse(
+        {"ok": True, "book": book_json(state, book), "warning": warning},
+        status_code=201,
+    )
 
 
 @router.put("/books/{book_id}")
@@ -237,6 +243,8 @@ async def refresh_info(book_id: str, request: Request, user: str = Depends(requi
             {"ok": False, "deleted": True, "book": book_json(state, book)},
             status_code=410,
         )
+    except ScrapeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
     if info.get("title"):
         book.title = info["title"]
     if info.get("author"):
@@ -263,6 +271,8 @@ async def fetch_info_for_url(request: Request, user: str = Depends(require_login
         info = await asyncio.to_thread(fetch_book_info, url)
     except BookGone:
         raise HTTPException(status_code=404, detail="Royal Road returned 404 for that URL")
+    except ScrapeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
     if not info.get("title") and not info.get("author"):
         raise HTTPException(status_code=502, detail="Could not read that Royal Road page")
     return JSONResponse({"ok": True, "info": info})
@@ -276,6 +286,33 @@ async def cover(book_id: str, request: Request, user: str = Depends(require_logi
     if not path.is_file():
         raise HTTPException(status_code=404, detail="No cover")
     return FileResponse(path, media_type="image/jpeg")
+
+
+@router.post("/books/{book_id}/cover")
+async def fetch_cover(book_id: str, request: Request, user: str = Depends(require_login)):
+    state = get_state(request)
+    book = find_book(state, book_id)
+    try:
+        info = await asyncio.to_thread(fetch_book_info, book.url)
+    except BookGone:
+        book.status = "Deleted"
+        state.books.update_book(book)
+        return JSONResponse(
+            {"ok": False, "deleted": True, "book": book_json(state, book)},
+            status_code=410,
+        )
+    except ScrapeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+    cover_url = info.get("cover_url") or ""
+    if not cover_url:
+        raise HTTPException(status_code=404, detail="Royal Road has no cover image for this book")
+    data = await asyncio.to_thread(fetch_cover_image, cover_url)
+    if not data:
+        raise HTTPException(status_code=502, detail="Could not download the cover image")
+    state.books.save_cover(book.id, data)
+    book.has_cover = True
+    state.books.update_book(book)
+    return JSONResponse({"ok": True, "book": book_json(state, book)})
 
 
 @router.get("/books/{book_id}/epub")

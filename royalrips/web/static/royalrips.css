@@ -634,6 +634,8 @@ body.modal-open { overflow: hidden; }
 .field-with-btn { display: flex; align-items: flex-end; gap: 0.5rem; }
 .field-with-btn .field { flex: 1 1 auto; }
 .field-with-btn .btn { flex: 0 0 auto; }
+.cover-edit-row { display: flex; align-items: center; gap: 0.75rem; }
+.cover-edit-thumb { width: 56px; height: 84px; object-fit: cover; border-radius: 6px; border: 1px solid var(--border); background: var(--inset); }
 .modal-input { width: 100%; }
 .modal-foot {
   display: flex;

@@ -2,6 +2,7 @@ import re
 from pathlib import Path
 
 from . import http
+from .scrape import ScrapeError
 
 try:
     from ebooklib import epub
@@ -88,15 +89,17 @@ def _strip_antipiracy(html: str) -> str:
 def fetch_chapter(url: str, book_id: str, chapter_url: str, chapters_manager) -> str | None:
     try:
         raw = http.get(url, timeout=15).decode("utf-8", errors="replace")
-        content = _extract_chapter_content(raw)
-        if content is None:
-            return None
-        content = _strip_antipiracy(content)
-        content = _download_images(content, book_id, chapters_manager)
-        chapters_manager.save_chapter_html(book_id, chapter_url, content)
-        return content
-    except Exception:
+    except http.HttpError as exc:
+        raise ScrapeError(f"Royal Road returned HTTP {exc.status}", exc.status) from exc
+    except Exception as exc:
+        raise ScrapeError(f"Could not reach Royal Road: {exc}") from exc
+    content = _extract_chapter_content(raw)
+    if content is None:
         return None
+    content = _strip_antipiracy(content)
+    content = _download_images(content, book_id, chapters_manager)
+    chapters_manager.save_chapter_html(book_id, chapter_url, content)
+    return content
 
 
 def generate_epub(book_id: str, chapters: list, book, chapters_manager) -> Path | None:

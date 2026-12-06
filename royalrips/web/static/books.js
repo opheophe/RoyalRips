@@ -486,6 +486,7 @@ function openAddBook() {
               fetch_info: fetchInfo.checked,
             });
             toast("success", "Book added", data.book.title || value);
+            if (data.warning) toast("warning", "Added without info", data.warning);
             dialog.close();
             await loadBooks();
             selectBook(data.book.id);
@@ -533,6 +534,34 @@ function openEditBook(book) {
     field("Badge", badge),
   ]));
   form.appendChild(field("Tags", tags));
+
+  const coverRow = el("div", { class: "cover-edit-row" });
+  const coverImg = el("img", { class: "cover-edit-thumb", alt: "" });
+  const coverNote = el("span", { class: "muted", text: "No cover saved." });
+  if (book.has_cover) {
+    coverImg.src = "/api/books/" + encodeURIComponent(book.id) + "/cover?v=" + Date.now();
+    coverRow.appendChild(coverImg);
+  } else {
+    coverRow.appendChild(coverNote);
+  }
+  const fetchCoverBtn = el("button", { type: "button", class: "btn btn-edit", text: "Fetch cover" });
+  fetchCoverBtn.addEventListener("click", async () => {
+    setBusy(fetchCoverBtn, true, "Fetching…");
+    try {
+      await sendJSON("/api/books/" + encodeURIComponent(book.id) + "/cover", "POST", {});
+      toast("success", "Cover saved", "The cover image was downloaded.");
+      coverNote.remove();
+      coverImg.src = "/api/books/" + encodeURIComponent(book.id) + "/cover?v=" + Date.now();
+      if (!coverImg.parentNode) coverRow.prepend(coverImg);
+      await loadBooks();
+    } catch (err) {
+      showError(err);
+    } finally {
+      setBusy(fetchCoverBtn, false);
+    }
+  });
+  coverRow.appendChild(fetchCoverBtn);
+  form.appendChild(coverRow);
 
   openModal({
     title: "Edit book",

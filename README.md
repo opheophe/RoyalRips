@@ -15,11 +15,11 @@ TLS handshake; plain `urllib`/`httpx` requests get a "Just a moment…" challeng
 ## Features
 
 - **Books** — add books from a Royal Road URL, edit metadata, filter by status
-  and badge, refresh info, clone, rebuild or download the EPUB, and delete with
-  confirmation. A single click selects a book; a double-click opens its chapters.
-  Click any column header to sort: first ascending, then descending, then off.
-  Multiple columns can be active at once, the newest click has priority, and the
-  filters and sort order are remembered in the browser.
+  and badge, refresh info, fetch the cover, clone, rebuild or download the EPUB,
+  and delete with confirmation. A single click selects a book; a double-click
+  opens its chapters. Click any column header to sort: first ascending, then
+  descending, then off. Multiple columns can be active at once, the newest click
+  has priority, and the filters and sort order are remembered in the browser.
 - **Chapters** — fetch the chapter list, fetch missing content, hide or unhide,
   tag, rename, reorder, delete, preview the formatting and read chapters in the
   browser. The search filter, hidden-chapter toggle and click-to-sort headers

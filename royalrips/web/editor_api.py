@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 
 from .. import logs
 from ..epub import fetch_chapter as epub_fetch_chapter, generate_epub
+from ..scrape import ScrapeError
 from .auth import require_login
 from .deps import book_json, find_book
 from .reader import sanitize
@@ -129,7 +130,10 @@ async def editor_fetch(request: Request, user: str = Depends(require_login)):
     chapter = next((ch for ch in state.chapters.get_chapters(item.id) if ch.url == url), None)
     if chapter is None:
         raise HTTPException(status_code=404, detail="Chapter not found")
-    html = await asyncio.to_thread(epub_fetch_chapter, url, item.id, url, state.chapters)
+    try:
+        html = await asyncio.to_thread(epub_fetch_chapter, url, item.id, url, state.chapters)
+    except ScrapeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
     if html is None:
         raise HTTPException(status_code=502, detail="Could not fetch chapter content")
     stored = state.chapters.get_chapters(item.id)

@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from ..epub import fetch_chapter as epub_fetch_chapter, generate_epub
 from ..models import Chapter
 from ..preview import format_preview
-from ..scrape import BookGone, fetch_chapters
+from ..scrape import BookGone, ScrapeError, fetch_chapters
 from .auth import require_login
 from .deps import book_json, find_book, request_delay
 from .reader import sanitize
@@ -64,6 +64,8 @@ async def fetch_list(book_id: str, request: Request, user: str = Depends(require
         book.status = "Deleted"
         state.books.update_book(book)
         raise HTTPException(status_code=410, detail="Royal Road returned 404; the book is marked Deleted")
+    except ScrapeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
     if fetched:
         state.chapters.merge_chapters(book.id, fetched)
     stored = _stored(state, book.id)
@@ -183,7 +185,10 @@ async def preview_chapter(
         chapter = next((ch for ch in _stored(state, book.id) if ch.url == url), None)
         if chapter is None:
             raise HTTPException(status_code=404, detail="Chapter not found")
-        raw = await asyncio.to_thread(epub_fetch_chapter, url, book.id, url, state.chapters)
+        try:
+            raw = await asyncio.to_thread(epub_fetch_chapter, url, book.id, url, state.chapters)
+        except ScrapeError as exc:
+            raise HTTPException(status_code=502, detail=str(exc))
         if raw is None:
             raise HTTPException(status_code=404, detail="Chapter content is not available yet")
     segments = [{"text": text, "tags": sorted(tags)} for text, tags in format_preview(raw)]
@@ -201,7 +206,10 @@ async def chapter_content(
         chapter = next((ch for ch in _stored(state, book.id) if ch.url == url), None)
         if chapter is None:
             raise HTTPException(status_code=404, detail="Chapter not found")
-        raw = await asyncio.to_thread(epub_fetch_chapter, url, book.id, url, state.chapters)
+        try:
+            raw = await asyncio.to_thread(epub_fetch_chapter, url, book.id, url, state.chapters)
+        except ScrapeError as exc:
+            raise HTTPException(status_code=502, detail=str(exc))
         if raw is None:
             raise HTTPException(status_code=404, detail="Chapter content is not available yet")
     return JSONResponse({"ok": True, "html": _sanitize(state, book.id, raw)})

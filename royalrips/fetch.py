@@ -108,6 +108,7 @@ class FetchJob:
 
             started = time.monotonic()
             gone = False
+            list_failed = False
             try:
                 fetched = self.list_fetcher(book.url)
             except BookGone:
@@ -115,6 +116,7 @@ class FetchJob:
                 gone = True
             except Exception as exc:
                 fetched = []
+                list_failed = True
                 result.errors.append((book.id, f"chapter list: {exc}"))
             self._list_times.append(time.monotonic() - started)
             if self.should_cancel():
@@ -136,7 +138,8 @@ class FetchJob:
                     self._save_book(book, result)
 
                 update_last_server_update(book, stored)
-                self._fetch_info(book, result)
+                if not list_failed:
+                    self._fetch_info(book, result)
                 self._notify(book)
 
             self._emit(

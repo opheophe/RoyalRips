@@ -17,9 +17,23 @@ class BookGone(Exception):
         self.url = url
 
 
+class ScrapeError(Exception):
+    """Royal Road answered in an unexpected way (e.g. a Cloudflare block)."""
+
+    def __init__(self, message: str, status: int | None = None):
+        super().__init__(message)
+        self.status = status
+
+
 def _raise_if_gone(exc: http.HttpError, url: str) -> None:
     if exc.status in (404, 410):
         raise BookGone(url) from exc
+
+
+def _http_error(exc: http.HttpError) -> ScrapeError:
+    if exc.status in (404, 410):
+        return ScrapeError(f"Royal Road returned HTTP {exc.status}", exc.status)
+    return ScrapeError(f"Royal Road blocked the request (HTTP {exc.status})", exc.status)
 
 
 class _PageParser(HTMLParser):
@@ -92,21 +106,22 @@ def fetch_book_info(url: str) -> dict:
         return result
     try:
         html = http.get(url).decode("utf-8", errors="replace")
-        parser = _PageParser()
-        parser.feed(html)
-        raw_title = parser.title
-        raw_title = re.sub(r"\s*\|\s*Royal\s*Road.*$", "", raw_title, flags=re.IGNORECASE).strip()
-        result["title"] = raw_title
-        result["author"] = parser.author
-        result["tags"] = parser.tags
-        result["cover_url"] = parser.cover_url
-        result["badge"] = parser.badge
     except BookGone:
         raise
     except http.HttpError as exc:
         _raise_if_gone(exc, url)
-    except Exception:
-        pass
+        raise _http_error(exc) from exc
+    except Exception as exc:
+        raise ScrapeError(f"Could not reach Royal Road: {exc}") from exc
+    parser = _PageParser()
+    parser.feed(html)
+    raw_title = parser.title
+    raw_title = re.sub(r"\s*\|\s*Royal\s*Road.*$", "", raw_title, flags=re.IGNORECASE).strip()
+    result["title"] = raw_title
+    result["author"] = parser.author
+    result["tags"] = parser.tags
+    result["cover_url"] = parser.cover_url
+    result["badge"] = parser.badge
     return result
 
 
@@ -190,13 +205,13 @@ class _ChapterParser(HTMLParser):
 def fetch_chapters(url: str) -> list[Chapter]:
     try:
         html_data = http.get(url).decode("utf-8", errors="replace")
-        parser = _ChapterParser()
-        parser.feed(html_data)
-        return parser.chapters
     except BookGone:
         raise
     except http.HttpError as exc:
         _raise_if_gone(exc, url)
-        return []
-    except Exception:
-        return []
+        raise _http_error(exc) from exc
+    except Exception as exc:
+        raise ScrapeError(f"Could not reach Royal Road: {exc}") from exc
+    parser = _ChapterParser()
+    parser.feed(html_data)
+    return parser.chapters

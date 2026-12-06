@@ -188,3 +188,20 @@ def test_empty_targets_is_a_no_op(store):
     result = job.run([])
     assert result.chapters_fetched == 0
     assert result.errors == []
+
+
+def test_list_fetch_error_is_recorded(store):
+    books, chapters = store
+    book = Book(url="u", id="b1", title="Book")
+    books.add_book(book)
+    chapters.save_chapters("b1", [chapter("a", "u1")])
+
+    def blocked(url):
+        raise RuntimeError("Royal Road blocked the request (HTTP 403)")
+
+    job = make_job(store, list_fetcher=blocked)
+    result = job.run([book])
+
+    assert result.errors
+    assert any("chapter list" in message for _, message in result.errors)
+    assert result.books_updated == 0

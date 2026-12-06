@@ -1,6 +1,16 @@
 """HTML parser tests for the Royal Road scraper."""
 
-from royalrips.scrape import _ChapterParser, _PageParser
+import pytest
+
+from royalrips import http
+from royalrips.scrape import (
+    BookGone,
+    ScrapeError,
+    _ChapterParser,
+    _PageParser,
+    fetch_book_info,
+    fetch_chapters,
+)
 
 
 def test_page_parser_reads_metadata():
@@ -42,3 +52,32 @@ def test_chapter_parser_reads_rows_and_unescapes_names():
     assert chapter.name == "Two & More"
     assert chapter.url == "https://www.royalroad.com/fiction/1/example/chapter/2/two"
     assert len(chapter.date) == 10
+
+
+def _block(monkeypatch):
+    def boom(url, timeout=20):
+        raise http.HttpError(403, url)
+
+    monkeypatch.setattr(http, "get", boom)
+
+
+def test_fetch_book_info_raises_scrape_error_on_block(monkeypatch):
+    _block(monkeypatch)
+    with pytest.raises(ScrapeError):
+        fetch_book_info("https://www.royalroad.com/fiction/1/example")
+
+
+def test_fetch_chapters_raises_scrape_error_on_block(monkeypatch):
+    _block(monkeypatch)
+    with pytest.raises(ScrapeError):
+        fetch_chapters("https://www.royalroad.com/fiction/1/example")
+
+
+def test_fetch_book_info_raises_book_gone_on_404(monkeypatch):
+    def gone(url, timeout=20):
+        raise http.HttpError(404, url)
+
+    monkeypatch.setattr(http, "get", gone)
+
+    with pytest.raises(BookGone):
+        fetch_book_info("https://www.royalroad.com/fiction/1/example")
