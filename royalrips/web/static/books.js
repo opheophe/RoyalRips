@@ -52,7 +52,11 @@ async function initBooks() {
   }
 
   loadBooks();
-  resumeActiveJob(renderJob, finishJob);
+  resumeActiveJob(renderJob, finishJob, (job) => {
+    booksState.jobId = job.id;
+    qs("#fetch-all").disabled = true;
+    qs("#job-panel").hidden = false;
+  });
 }
 
 function restoreBooksState() {

@@ -236,11 +236,14 @@ function jobSummary(job) {
   return parts.join(" · ");
 }
 
-function resumeActiveJob(onUpdate, onDone) {
+function resumeActiveJob(onUpdate, onDone, onResume) {
   getJSON("/api/jobs")
     .then((data) => {
       const jobs = (data.jobs || []).filter((job) => job.status === "running");
-      if (jobs.length) pollJob(jobs[0].id, { onUpdate, onDone });
+      if (!jobs.length) return;
+      const job = jobs[0];
+      if (onResume) onResume(job);
+      pollJob(job.id, { onUpdate, onDone });
     })
     .catch(() => {});
 }

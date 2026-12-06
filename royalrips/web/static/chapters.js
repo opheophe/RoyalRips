@@ -138,7 +138,10 @@ async function loadBookList() {
     }
     picker.value = wanted;
     await loadBook(wanted);
-    resumeActiveJob(renderJob, finishJob);
+    resumeActiveJob(renderJob, finishJob, (job) => {
+      chaptersState.jobId = job.id;
+      qs("#job-panel").hidden = false;
+    });
   } catch (err) {
     showError(err);
   }
