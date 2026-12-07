@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+import subprocess
 import time
 
 import httpx
@@ -46,9 +47,44 @@ def _newer(latest: str, current: str) -> bool:
     return _parse_version(latest) > _parse_version(current)
 
 
+_token_cache: dict = {"ts": 0.0, "value": ""}
+_TOKEN_TTL = 3600.0
+
+
+def _github_token() -> str:
+    """Return a GitHub token from the environment or the gh CLI.
+
+    A private repository hides its releases from unauthenticated requests, so
+    the update check needs a token. Falling back to ``gh auth token`` lets a
+    local install reuse the already-authenticated GitHub CLI.
+    """
+    token = os.environ.get("ROYALRIPS_GITHUB_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    if token:
+        return token.strip()
+    if time.time() - float(_token_cache["ts"]) <= _TOKEN_TTL:
+        return _token_cache["value"]
+    value = ""
+    try:
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+        result = subprocess.run(
+            ["gh", "auth", "token"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            creationflags=flags,
+        )
+        if result.returncode == 0:
+            value = (result.stdout or "").strip()
+    except Exception:
+        value = ""
+    _token_cache["value"] = value
+    _token_cache["ts"] = time.time()
+    return value
+
+
 def _github_headers() -> dict:
     headers = {"Accept": "application/vnd.github+json"}
-    token = os.environ.get("ROYALRIPS_GITHUB_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    token = _github_token()
     if token:
         headers["Authorization"] = f"Bearer {token}"
     return headers
