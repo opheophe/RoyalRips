@@ -194,7 +194,38 @@ a.btn.btn-danger { color: var(--danger); }
 .chip:hover { color: var(--text); border-color: var(--accent); }
 .chip:disabled { opacity: 0.4; cursor: default; }
 .chip:disabled:hover { color: var(--muted); border-color: var(--border); }
-a.chip:hover { color: var(--accent); }
+.chip-name { color: var(--accent); border-color: rgba(79, 140, 255, 0.55); }
+.chip-name:hover { color: var(--accent); border-color: var(--accent); background: rgba(79, 140, 255, 0.14); }
+.chip-text { color: var(--violet); border-color: rgba(180, 140, 255, 0.55); }
+.chip-text:hover { color: var(--violet); border-color: var(--violet); background: rgba(180, 140, 255, 0.14); }
+.chip-toggle { color: var(--warn); border-color: rgba(224, 184, 76, 0.55); }
+.chip-toggle:hover { color: var(--warn); border-color: var(--warn); background: rgba(224, 184, 76, 0.14); }
+.chip-move { color: var(--teal); border-color: rgba(79, 195, 217, 0.55); font-weight: 700; }
+.chip-move:hover { color: var(--teal); border-color: var(--teal); background: rgba(79, 195, 217, 0.14); }
+.chip-link { color: var(--ok); border-color: rgba(62, 207, 142, 0.55); }
+.chip-link:hover { color: var(--ok); border-color: var(--ok); background: rgba(62, 207, 142, 0.14); }
+.tag-chip { color: var(--text); }
+.tag-chip.empty { color: var(--muted); border-style: dashed; }
+.tag-chip:hover { color: var(--accent); border-color: var(--accent); background: rgba(79, 140, 255, 0.12); }
+
+/* Chapters table: keep the chapter name from eating the whole row. */
+#chapters-table { table-layout: fixed; min-width: 980px; }
+#chapters-table .check-col { width: 38px; }
+#chapters-table .num { width: 48px; }
+#chapters-table .col-title { width: auto; min-width: 0; overflow-wrap: anywhere; }
+#chapters-table .col-title .chapter-link { white-space: normal; overflow-wrap: anywhere; }
+#chapters-table th:nth-child(4) { width: 110px; }
+#chapters-table th:nth-child(5) { width: 96px; }
+#chapters-table th:nth-child(6) { width: 120px; }
+#chapters-table .actions-col { width: 390px; }
+#chapters-table .actions-cell { white-space: normal; }
+
+a.btn.ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+}
+a.btn.ghost:hover { color: var(--text); border-color: var(--border); }
 
 .book-title-cell { display: flex; align-items: center; gap: 0.65rem; min-width: 0; }
 .book-title-text { min-width: 0; }
@@ -290,8 +321,28 @@ a.chip:hover { color: var(--accent); }
 
 /* ---- chapters ------------------------------------------------------------- */
 .book-summary { margin-bottom: 1rem; }
-.book-summary .detail-head { align-items: center; }
-.book-summary .detail-actions { margin-top: 0.75rem; }
+.book-header { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 1.1rem; align-items: stretch; }
+.book-header-cover { display: flex; min-width: 0; min-height: 200px; }
+.book-header-cover .cover-large { width: 100%; height: auto; border-radius: 8px; }
+.book-header-body { display: flex; flex-direction: column; gap: 0.8rem; min-width: 0; }
+.book-header-meta { min-width: 0; }
+.book-header-meta .detail-title { font-size: 1.35rem; }
+.book-header-meta > p { margin: 0 0 0.35rem; }
+.book-header-body .detail-actions {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 0;
+}
+.book-header-body .detail-actions .btn,
+.book-header-body .detail-actions button { width: auto; padding: 8px 16px; font-size: 0.85rem; }
+.book-header-body .detail-actions .detail-back { margin-left: auto; }
+.book-header-body .detail-stats {
+  margin-top: auto;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
 .selection-card { padding: 0.6rem 0.8rem; margin-bottom: 1rem; }
 .selection-bar { display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap; }
 .selection-bar .sep { width: 1px; height: 22px; background: var(--border); margin: 0 0.35rem; align-self: center; }
@@ -769,6 +820,10 @@ body.modal-open { overflow: hidden; }
   .book-title { max-width: 200px; }
   .book-tags { max-width: 200px; }
   .book-summary .detail-head { align-items: flex-start; }
+  .book-header { grid-template-columns: minmax(0, 1fr); }
+  .book-header-cover { max-width: 170px; }
+  .book-header-cover .cover-large { height: 240px; }
+  .book-header-body .detail-actions .detail-back { margin-left: 0; }
   .selection-bar .sep { display: none; }
   .about-hero { flex-direction: column; align-items: flex-start; }
 }

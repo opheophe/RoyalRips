@@ -197,9 +197,13 @@ function renderBook() {
   qs("#chapter-view").hidden = false;
   qs("#chapter-empty").hidden = true;
 
-  const head = el("div", { class: "detail-head" });
-  head.appendChild(bookCover(book, true));
-  const meta = el("div", { class: "detail-meta" });
+  const header = el("div", { class: "book-header" });
+  const coverCol = el("div", { class: "book-header-cover" });
+  coverCol.appendChild(bookCover(book, true));
+  header.appendChild(coverCol);
+
+  const bodyCol = el("div", { class: "book-header-body" });
+  const meta = el("div", { class: "book-header-meta" });
   meta.appendChild(el("h2", { class: "detail-title", text: book.title || "(untitled)" }));
   meta.appendChild(el("p", { class: "muted", text: book.author || "Unknown author" }));
   const pills = el("div", { class: "detail-pills" });
@@ -209,10 +213,10 @@ function renderBook() {
   if (book.tags && book.tags.length) {
     meta.appendChild(el("p", { class: "book-tags detail-tags", text: book.tags.join(", ") }));
   }
-  head.appendChild(meta);
+  bodyCol.appendChild(meta);
 
   const actions = el("div", { class: "detail-actions" });
-  const rebuild = el("button", { type: "button", class: "", text: "Rebuild EPUB" });
+  const rebuild = el("button", { type: "button", class: "primary", text: "Rebuild EPUB" });
   rebuild.addEventListener("click", () => rebuildEpub(book));
   actions.appendChild(rebuild);
   actions.appendChild(el("a", {
@@ -225,18 +229,22 @@ function renderBook() {
     href: "/editor?book=" + encodeURIComponent(book.id),
     text: "Open editor",
   }));
-  const back = el("a", { class: "btn", href: "/books", text: "Back to books" });
-  actions.appendChild(back);
-  meta.appendChild(actions);
-
-  host.appendChild(head);
+  actions.appendChild(el("a", {
+    class: "btn ghost detail-back",
+    href: "/books",
+    text: "Back to books",
+  }));
+  bodyCol.appendChild(actions);
 
   const stats = el("div", { class: "detail-stats compact" });
   stats.appendChild(stat("Fetched", book.chapters_fetched));
   stats.appendChild(stat("Found", book.chapters_found));
   stats.appendChild(stat("Hidden", book.chapters_hidden));
   stats.appendChild(stat("Last update", fmtDate(book.last_server_update)));
-  host.appendChild(stats);
+  bodyCol.appendChild(stats);
+
+  header.appendChild(bodyCol);
+  host.appendChild(header);
 }
 
 function stat(label, value) {
@@ -328,7 +336,19 @@ function renderChapters() {
     row.appendChild(el("td", {}, [
       el("span", { class: "state-pill " + stateInfo.className, text: stateInfo.label }),
     ]));
-    row.appendChild(el("td", { class: "muted", text: ch.tag || "—" }));
+    const tagCell = el("td", { class: "tag-cell" });
+    const tagChip = el("button", {
+      type: "button",
+      class: "chip tag-chip" + (ch.tag ? "" : " empty"),
+      text: ch.tag || "No tag",
+      title: ch.tag ? "Edit tag" : "Set a tag",
+    });
+    tagChip.addEventListener("click", (event) => {
+      event.stopPropagation();
+      tagChapter(ch);
+    });
+    tagCell.appendChild(tagChip);
+    row.appendChild(tagCell);
     row.appendChild(chapterActionsCell(ch));
 
     row.addEventListener("dblclick", (event) => {
@@ -369,8 +389,9 @@ function selectedUrls() {
     .map((ch) => ch.url);
 }
 
-function chipButton(label, onClick, title, disabled) {
-  const node = el("button", { type: "button", class: "chip", text: label });
+function chipButton(label, className, onClick, title, disabled) {
+  const classes = "chip" + (className ? " " + className : "");
+  const node = el("button", { type: "button", class: classes, text: label });
   if (title) node.title = title;
   node.disabled = !!disabled;
   node.addEventListener("click", (event) => {
@@ -384,17 +405,18 @@ function chapterActionsCell(ch) {
   const cell = el("td", { class: "actions-cell" });
   const actions = el("div", { class: "chapter-actions" });
   const index = chaptersState.chapters.indexOf(ch);
-  actions.appendChild(chipButton("Edit name", () => renameChapter(ch), "Edit the chapter name"));
-  actions.appendChild(chipButton("Edit text", () => editChapter(ch), "Open in the editor"));
+  actions.appendChild(chipButton("Edit name", "chip-name", () => renameChapter(ch), "Edit the chapter name"));
+  actions.appendChild(chipButton("Edit text", "chip-text", () => editChapter(ch), "Open in the editor"));
   actions.appendChild(chipButton(
     ch.hidden ? "Show" : "Hide",
+    "chip-toggle",
     () => toggleHiddenChapter(ch),
     ch.hidden ? "Show this chapter" : "Hide this chapter",
   ));
-  actions.appendChild(chipButton("↑", () => moveChapter(ch, -1), "Move up", index <= 0));
-  actions.appendChild(chipButton("↓", () => moveChapter(ch, 1), "Move down", index >= chaptersState.chapters.length - 1));
+  actions.appendChild(chipButton("↑", "chip-move", () => moveChapter(ch, -1), "Move up", index <= 0));
+  actions.appendChild(chipButton("↓", "chip-move", () => moveChapter(ch, 1), "Move down", index >= chaptersState.chapters.length - 1));
   actions.appendChild(el("a", {
-    class: "chip",
+    class: "chip chip-link",
     href: ch.url,
     target: "_blank",
     rel: "noopener",
@@ -433,6 +455,23 @@ async function toggleHiddenChapter(chapter) {
       hidden: !chapter.hidden,
     });
     toast("success", chapter.hidden ? "Chapter shown" : "Chapter hidden", chapter.name || "");
+    await loadBook(chaptersState.bookId);
+  } catch (err) {
+    showError(err);
+  }
+}
+
+async function tagChapter(chapter) {
+  if (!chaptersState.bookId) return;
+  const tag = await promptDialog("Chapter tag", "Tag (leave empty to clear)", chapter.tag || "");
+  if (tag === null) return;
+  const value = tag.trim();
+  try {
+    await sendJSON("/api/books/" + encodeURIComponent(chaptersState.bookId) + "/chapters/tag", "POST", {
+      urls: [chapter.url],
+      tag: value,
+    });
+    toast("success", value ? "Tag applied" : "Tag cleared", chapter.name || "");
     await loadBook(chaptersState.bookId);
   } catch (err) {
     showError(err);
