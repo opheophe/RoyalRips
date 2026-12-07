@@ -531,6 +531,7 @@ tr.chapter-hidden { opacity: 0.75; }
 .reader-collapse:hover, .reader-expand:hover { color: var(--text); border-color: var(--accent); }
 .reader-settings-expand { margin-left: auto; }
 .reader-main { margin-top: 0; padding: 0; display: flex; flex-direction: column; overflow: hidden; min-height: 0; }
+section.reader-main { margin-top: 0; }
 .reader-toolbar {
   display: flex;
   align-items: center;
