@@ -1,4 +1,5 @@
 import re
+from html import escape
 from pathlib import Path
 
 from . import http
@@ -11,17 +12,8 @@ except ImportError:
     HAS_EPUB = False
 
 
-def _extract_chapter_content(html: str) -> str | None:
-    start_marker = '<div class="chapter-inner chapter-content"'
-    start = html.find(start_marker)
-    if start == -1:
-        start = html.find('class="chapter-inner chapter-content"')
-        if start == -1:
-            return None
-        tag_start = html.rfind("<", 0, start)
-        if tag_start == -1:
-            return None
-        start = tag_start
+def _extract_div_inner(html: str, start: int) -> tuple[str, int] | None:
+    """Return the inner HTML and end offset of the div starting at ``start``."""
     div_start = html.find(">", start)
     if div_start == -1:
         return None
@@ -38,9 +30,11 @@ def _extract_chapter_content(html: str) -> str | None:
             if html[i : i + 6] == "</div>":
                 depth -= 1
                 if depth == 0:
-                    return html[div_start + 1 : i]
+                    return html[div_start + 1 : i], i + 6
                 i += 6
-            elif html[i : i + 5] == "<div " or html[i : i + 5] == "<div>" or html[i : i + 12] == "<div\n":
+            elif html[i : i + 4] == "<div" and (
+                i + 4 >= len(html) or html[i + 4] in " \t\r\n>"
+            ):
                 depth += 1
                 i += 1
             else:
@@ -48,6 +42,71 @@ def _extract_chapter_content(html: str) -> str | None:
         else:
             i += 1
     return None
+
+
+def _author_note_title(html: str, note_start: int) -> str:
+    portlet_start = html.rfind("author-note-portlet", 0, note_start)
+    if portlet_start == -1:
+        return ""
+    chunk = html[portlet_start:note_start]
+    match = re.search(
+        r'class="[^"]*caption-subject[^"]*"[^>]*>(.*?)</span>', chunk, re.S
+    )
+    if not match:
+        return ""
+    return re.sub(r"<[^>]+>", "", match.group(1)).strip()
+
+
+def _extract_author_notes(html: str) -> list[tuple[int, int, str, str]]:
+    """Find Royal Road author notes as (start, end, title, inner HTML)."""
+    notes: list[tuple[int, int, str, str]] = []
+    marker = 'class="portlet-body author-note"'
+    pos = 0
+    while True:
+        idx = html.find(marker, pos)
+        if idx == -1:
+            break
+        tag_start = html.rfind("<", 0, idx)
+        if tag_start == -1:
+            break
+        result = _extract_div_inner(html, tag_start)
+        if result is None:
+            pos = idx + 1
+            continue
+        body, end = result
+        notes.append((tag_start, end, _author_note_title(html, tag_start), body))
+        pos = end
+    return notes
+
+
+def _render_note(title: str, body: str) -> str:
+    label = escape(title or "Author's note")
+    return f'<div class="author-note"><p><strong>{label}</strong></p>{body}</div>'
+
+
+def _extract_chapter_content(html: str) -> str | None:
+    start = html.find('<div class="chapter-inner chapter-content"')
+    if start == -1:
+        marker = 'class="chapter-inner chapter-content"'
+        idx = html.find(marker)
+        if idx == -1:
+            return None
+        start = html.rfind("<", 0, idx)
+        if start == -1:
+            return None
+    result = _extract_div_inner(html, start)
+    if result is None:
+        return None
+    content, content_end = result
+
+    before: list[str] = []
+    after: list[str] = []
+    for note_start, _note_end, title, body in _extract_author_notes(html):
+        if start <= note_start < content_end:
+            continue
+        target = before if note_start < start else after
+        target.append(_render_note(title, body))
+    return "".join(before) + content + "".join(after)
 
 
 def _download_images(html: str, book_id: str, chapters_manager) -> str:

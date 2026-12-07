@@ -20,6 +20,24 @@ def test_extract_chapter_content_returns_inner_div():
     assert _extract_chapter_content(html) == "<p>text</p><div>nested</div>"
 
 
+def test_extract_includes_author_notes_around_content():
+    note = (
+        '<div class="portlet solid author-note-portlet">'
+        '<div class="portlet-title"><div class="caption">'
+        '<span class="caption-subject bold uppercase">A note from Author</span>'
+        '</div></div>'
+        '<div class="portlet-body author-note">{body}</div></div>'
+    )
+    html = note.format(body="<p>before</p>") + \
+        '<div class="chapter-inner chapter-content"><p>body</p></div>' + \
+        note.format(body="<p>after</p>")
+    content = _extract_chapter_content(html)
+    assert '<p><strong>A note from Author</strong></p><p>before</p>' in content
+    assert '<p>body</p>' in content
+    assert '<p><strong>A note from Author</strong></p><p>after</p>' in content
+    assert content.index("before") < content.index("body") < content.index("after")
+
+
 def test_extract_returns_none_without_marker():
     assert _extract_chapter_content("<html><body>nothing</body></html>") is None
 
