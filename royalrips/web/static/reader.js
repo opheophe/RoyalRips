@@ -2,6 +2,10 @@
 
 const READER_POS_KEY = "royalrips.reader.position";
 const READER_SIDEBAR_KEY = "royalrips.reader.sidebar";
+const READER_SETTINGS_KEY = "royalrips.reader.settings";
+const READER_SETTINGS_SIDEBAR_KEY = "royalrips.reader.settings.sidebar";
+
+const READER_SETTINGS_DEFAULTS = { fontSize: 100, width: 780, fullWidth: false };
 
 const readerState = {
   books: [],
@@ -17,12 +21,21 @@ function initReader() {
   qs("#reader-book").addEventListener("change", (event) => selectBook(event.target.value));
   qs("#reader-collapse").addEventListener("click", () => setSidebar(false));
   qs("#reader-expand").addEventListener("click", () => setSidebar(true));
+  qs("#reader-settings-collapse").addEventListener("click", () => setSettingsSidebar(false));
+  qs("#reader-settings-expand").addEventListener("click", () => setSettingsSidebar(true));
   qs("#reader-next").addEventListener("click", () => goChapter(1));
   qs("#reader-scroll").addEventListener("scroll", scheduleSave);
+
+  qs("#reader-font-size").addEventListener("input", updateSettings);
+  qs("#reader-width").addEventListener("input", updateSettings);
+  qs("#reader-full-width").addEventListener("change", updateSettings);
+  loadSettings();
 
   try {
     const collapsed = localStorage.getItem(READER_SIDEBAR_KEY) === "0";
     if (collapsed) setSidebar(false);
+    const settingsCollapsed = localStorage.getItem(READER_SETTINGS_SIDEBAR_KEY) === "0";
+    if (settingsCollapsed) setSettingsSidebar(false);
   } catch (_) {}
 
   loadBooks();
@@ -160,6 +173,46 @@ function setSidebar(visible) {
   qs("#reader-layout").classList.toggle("sidebar-collapsed", !visible);
   qs("#reader-expand").hidden = visible;
   try { localStorage.setItem(READER_SIDEBAR_KEY, visible ? "1" : "0"); } catch (_) {}
+}
+
+function setSettingsSidebar(visible) {
+  qs("#reader-layout").classList.toggle("settings-collapsed", !visible);
+  qs("#reader-settings-expand").hidden = visible;
+  try { localStorage.setItem(READER_SETTINGS_SIDEBAR_KEY, visible ? "1" : "0"); } catch (_) {}
+}
+
+function loadSettings() {
+  let stored = {};
+  try { stored = JSON.parse(localStorage.getItem(READER_SETTINGS_KEY) || "{}") || {}; } catch (_) {}
+  const settings = Object.assign({}, READER_SETTINGS_DEFAULTS, stored);
+  qs("#reader-font-size").value = settings.fontSize;
+  qs("#reader-width").value = settings.width;
+  qs("#reader-full-width").checked = !!settings.fullWidth;
+  applySettings(settings);
+}
+
+function readSettings() {
+  return {
+    fontSize: Number(qs("#reader-font-size").value) || READER_SETTINGS_DEFAULTS.fontSize,
+    width: Number(qs("#reader-width").value) || READER_SETTINGS_DEFAULTS.width,
+    fullWidth: qs("#reader-full-width").checked,
+  };
+}
+
+function updateSettings() {
+  const settings = readSettings();
+  applySettings(settings);
+  try { localStorage.setItem(READER_SETTINGS_KEY, JSON.stringify(settings)); } catch (_) {}
+}
+
+function applySettings(settings) {
+  const layout = qs("#reader-layout");
+  layout.classList.toggle("reader-full-width", !!settings.fullWidth);
+  layout.style.setProperty("--reader-font-size", (1.02 * settings.fontSize / 100).toFixed(3) + "rem");
+  layout.style.setProperty("--reader-width", settings.width + "px");
+  qs("#reader-font-size-value").textContent = settings.fontSize + "%";
+  qs("#reader-width-value").textContent = settings.fullWidth ? "full" : settings.width + "px";
+  qs("#reader-width").disabled = !!settings.fullWidth;
 }
 
 function readPosition(bookId) {

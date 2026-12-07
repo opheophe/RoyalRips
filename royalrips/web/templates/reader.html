@@ -38,6 +38,7 @@
         <span class="sep muted">·</span>
         <span id="reader-chapter-name" class="reader-chapter-name"></span>
       </div>
+      <button id="reader-settings-expand" class="reader-expand reader-settings-expand" type="button" title="Show settings" hidden>«</button>
     </div>
     <div class="reader-scroll" id="reader-scroll">
       <div class="reader-empty" id="reader-empty">
@@ -52,6 +53,25 @@
       </article>
     </div>
   </section>
+
+  <aside class="card reader-settings" id="reader-settings">
+    <div class="reader-sidebar-head">
+      <span>Settings</span>
+      <button id="reader-settings-collapse" class="reader-collapse" type="button" title="Collapse settings">»</button>
+    </div>
+    <label class="reader-setting">
+      <span>Text size <output id="reader-font-size-value">100%</output></span>
+      <input id="reader-font-size" type="range" min="85" max="150" step="5" value="100">
+    </label>
+    <label class="reader-setting">
+      <span>Width <output id="reader-width-value">780px</output></span>
+      <input id="reader-width" type="range" min="520" max="1200" step="20" value="780">
+    </label>
+    <label class="check check-row reader-setting-check">
+      <input id="reader-full-width" type="checkbox">
+      <span>Full width</span>
+    </label>
+  </aside>
 </div>
 {% endblock %}
 {% block scripts %}
