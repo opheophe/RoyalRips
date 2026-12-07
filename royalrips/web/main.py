@@ -222,6 +222,10 @@ def create_app(config: WebConfig | None = None) -> FastAPI:
     async def editor_page(request: Request, user: str = Depends(auth.require_login)):
         return templates.TemplateResponse(request, "editor.html", {"active": "editor"})
 
+    @app.get("/reader", response_class=HTMLResponse)
+    async def reader_page(request: Request, user: str = Depends(auth.require_login)):
+        return templates.TemplateResponse(request, "reader.html", {"active": "reader"})
+
     @app.get("/logs", response_class=HTMLResponse)
     async def logs_page(request: Request, user: str = Depends(auth.require_login)):
         return templates.TemplateResponse(request, "logs.html", {"active": "logs"})

@@ -330,22 +330,41 @@ function renderDetail() {
   stats.appendChild(stat("Last update", fmtDate(book.last_server_update)));
 
   const actions = el("div", { class: "detail-actions" });
-  actions.appendChild(button("Open chapters", "primary", () => {
-    window.location.href = "/chapters?book=" + encodeURIComponent(book.id);
-  }));
-  actions.appendChild(button("Check & fetch", "btn-run", () => startFetch([book.id])));
-  actions.appendChild(button("Edit", "", () => openEditBook(book)));
-  actions.appendChild(button("Refresh info", "", () => refreshInfo(book)));
-  actions.appendChild(button("Cycle status", "", () => cycleStatus(book)));
-  actions.appendChild(button("Rebuild EPUB", "", () => rebuildEpub(book)));
-  const epub = el("a", {
-    class: "btn",
-    href: "/api/books/" + encodeURIComponent(book.id) + "/epub",
-    text: "Download EPUB",
-  });
-  actions.appendChild(epub);
-  actions.appendChild(button("Clone", "", () => cloneBook(book)));
-  actions.appendChild(button("Delete", "btn-danger", () => deleteBook(book)));
+  actions.appendChild(actionGroup([
+    button("Open chapters", "primary", () => {
+      window.location.href = "/chapters?book=" + encodeURIComponent(book.id);
+    }),
+    button("Check & fetch", "btn-run", () => startFetch([book.id])),
+  ]));
+  actions.appendChild(actionGroup([
+    button("Open Reader", "", () => {
+      window.location.href = "/reader?book=" + encodeURIComponent(book.id);
+    }),
+    el("a", {
+      class: "btn",
+      href: book.url,
+      target: "_blank",
+      rel: "noopener",
+      text: "Open on Royal Road",
+    }),
+  ]));
+  actions.appendChild(actionGroup([
+    button("Edit", "", () => openEditBook(book)),
+    button("Refresh info", "", () => refreshInfo(book)),
+    button("Clone", "", () => cloneBook(book)),
+  ]));
+  actions.appendChild(actionGroup([
+    button("Rebuild EPUB", "", () => rebuildEpub(book)),
+    el("a", {
+      class: "btn",
+      href: "/api/books/" + encodeURIComponent(book.id) + "/epub",
+      text: "Download EPUB",
+    }),
+  ]));
+  actions.appendChild(actionGroup([
+    button("Cycle status", "", () => cycleStatus(book)),
+    button("Delete", "btn-danger", () => deleteBook(book)),
+  ]));
 
   host.appendChild(head);
   host.appendChild(stats);
@@ -366,6 +385,12 @@ function button(label, className, onClick) {
   const node = el("button", { type: "button", class: className || "", text: label });
   node.addEventListener("click", onClick);
   return node;
+}
+
+function actionGroup(items) {
+  const group = el("div", { class: "detail-group" });
+  items.forEach((item) => group.appendChild(item));
+  return group;
 }
 
 function field(label, input, className) {

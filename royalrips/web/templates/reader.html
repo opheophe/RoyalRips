@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}Reader · RoyalRips{% endblock %}
+{% block mainclass %}page page-wide{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Reader</h1>
+    <p class="muted page-sub">Read chapters. Your chapter and scroll position are remembered per book.</p>
+  </div>
+  <div class="page-actions">
+    <a class="btn" href="/chapters" id="reader-chapters-link">Chapters</a>
+  </div>
+</div>
+
+<div class="reader-layout" id="reader-layout">
+  <aside class="card reader-sidebar" id="reader-sidebar">
+    <label class="field">
+      <span>Book</span>
+      <select id="reader-book"></select>
+    </label>
+    <div class="file-list-head">
+      <span>Chapters</span>
+      <span id="reader-chapter-count" class="muted"></span>
+    </div>
+    <div id="reader-chapter-list" class="file-list"></div>
+  </aside>
+
+  <section class="card reader-main">
+    <div class="reader-toolbar">
+      <button id="reader-toggle" class="btn" type="button" title="Show or hide the chapter list">Chapters</button>
+      <div class="reader-toolbar-title">
+        <strong id="reader-book-title">—</strong>
+        <span class="sep muted">·</span>
+        <span id="reader-book-author" class="muted"></span>
+      </div>
+    </div>
+    <div class="reader-scroll" id="reader-scroll">
+      <div class="reader-empty" id="reader-empty">
+        <p>Choose a book and a chapter to start reading.</p>
+      </div>
+      <article class="reader-article" id="reader-article" hidden>
+        <h2 class="reader-chapter-name" id="reader-chapter-name"></h2>
+        <p class="muted reader-chapter-date" id="reader-chapter-date"></p>
+        <div id="reader-content" class="reader-content chapter-content"></div>
+        <div class="reader-footer">
+          <button id="reader-next" class="btn primary" type="button" disabled>Next chapter →</button>
+        </div>
+      </article>
+    </div>
+  </section>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="/static/reader.js?v={{ asset }}"></script>
+{% endblock %}
