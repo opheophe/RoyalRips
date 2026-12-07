@@ -329,6 +329,7 @@ function renderChapters() {
       el("span", { class: "state-pill " + stateInfo.className, text: stateInfo.label }),
     ]));
     row.appendChild(el("td", { class: "muted", text: ch.tag || "—" }));
+    row.appendChild(chapterActionsCell(ch));
 
     row.addEventListener("dblclick", (event) => {
       if (event.target.closest("button, input, a")) return;
@@ -366,6 +367,80 @@ function selectedUrls() {
   return chaptersState.chapters
     .filter((ch) => chaptersState.selected.has(ch.url))
     .map((ch) => ch.url);
+}
+
+function chipButton(label, onClick, title, disabled) {
+  const node = el("button", { type: "button", class: "chip", text: label });
+  if (title) node.title = title;
+  node.disabled = !!disabled;
+  node.addEventListener("click", (event) => {
+    event.stopPropagation();
+    if (!node.disabled) onClick();
+  });
+  return node;
+}
+
+function chapterActionsCell(ch) {
+  const cell = el("td", { class: "actions-cell" });
+  const actions = el("div", { class: "chapter-actions" });
+  const index = chaptersState.chapters.indexOf(ch);
+  actions.appendChild(chipButton("Edit name", () => renameChapter(ch), "Edit the chapter name"));
+  actions.appendChild(chipButton("Edit text", () => editChapter(ch), "Open in the editor"));
+  actions.appendChild(chipButton(
+    ch.hidden ? "Show" : "Hide",
+    () => toggleHiddenChapter(ch),
+    ch.hidden ? "Show this chapter" : "Hide this chapter",
+  ));
+  actions.appendChild(chipButton("↑", () => moveChapter(ch, -1), "Move up", index <= 0));
+  actions.appendChild(chipButton("↓", () => moveChapter(ch, 1), "Move down", index >= chaptersState.chapters.length - 1));
+  actions.appendChild(el("a", {
+    class: "chip",
+    href: ch.url,
+    target: "_blank",
+    rel: "noopener",
+    title: "Open on Royal Road",
+    text: "Royal Road",
+  }));
+  cell.appendChild(actions);
+  return cell;
+}
+
+async function renameChapter(chapter) {
+  const name = await promptDialog("Rename chapter", "Chapter name", chapter.name || "");
+  if (name === null || !name.trim()) return;
+  try {
+    await sendJSON("/api/books/" + encodeURIComponent(chaptersState.bookId) + "/chapters/rename", "POST", {
+      url: chapter.url,
+      name: name.trim(),
+    });
+    toast("success", "Chapter renamed", name.trim());
+    await loadBook(chaptersState.bookId);
+  } catch (err) {
+    showError(err);
+  }
+}
+
+function editChapter(chapter) {
+  window.location.href = "/editor?book=" + encodeURIComponent(chaptersState.bookId) +
+    "&file=" + encodeURIComponent(chapter.filename || "");
+}
+
+async function toggleHiddenChapter(chapter) {
+  if (!chaptersState.bookId) return;
+  try {
+    await sendJSON("/api/books/" + encodeURIComponent(chaptersState.bookId) + "/chapters/hide", "POST", {
+      urls: [chapter.url],
+      hidden: !chapter.hidden,
+    });
+    toast("success", chapter.hidden ? "Chapter shown" : "Chapter hidden", chapter.name || "");
+    await loadBook(chaptersState.bookId);
+  } catch (err) {
+    showError(err);
+  }
+}
+
+async function moveChapter(chapter, direction) {
+  await moveChapterByUrl(chapter.url, direction);
 }
 
 async function refreshList() {
@@ -439,18 +514,7 @@ async function renameSelected() {
   const urls = selectedUrls();
   if (urls.length !== 1) return;
   const chapter = chaptersState.chapters.find((ch) => ch.url === urls[0]);
-  const name = await promptDialog("Rename chapter", "Chapter name", chapter ? chapter.name : "");
-  if (name === null || !name.trim()) return;
-  try {
-    await sendJSON("/api/books/" + encodeURIComponent(chaptersState.bookId) + "/chapters/rename", "POST", {
-      url: urls[0],
-      name: name.trim(),
-    });
-    toast("success", "Chapter renamed", name.trim());
-    await loadBook(chaptersState.bookId);
-  } catch (err) {
-    showError(err);
-  }
+  if (chapter) await renameChapter(chapter);
 }
 
 async function applyTag() {
@@ -503,8 +567,12 @@ async function deleteSelected() {
 async function moveSelected(direction) {
   const urls = selectedUrls();
   if (urls.length !== 1) return;
+  await moveChapterByUrl(urls[0], direction);
+}
+
+async function moveChapterByUrl(url, direction) {
   const list = chaptersState.chapters.slice();
-  const index = list.findIndex((ch) => ch.url === urls[0]);
+  const index = list.findIndex((ch) => ch.url === url);
   const target = index + direction;
   if (index < 0 || target < 0 || target >= list.length) return;
   const [item] = list.splice(index, 1);

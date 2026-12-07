@@ -177,6 +177,24 @@ a.btn.btn-danger { color: var(--danger); }
 .data-table .actions-col { width: 1%; }
 .data-table .actions-cell { white-space: nowrap; }
 .data-table .actions-cell .mini { margin: 0 0.2rem 0.2rem 0; }
+.chapter-actions { display: flex; flex-wrap: wrap; gap: 0.25rem; }
+.chip {
+  font: inherit;
+  font-size: 0.72rem;
+  line-height: 1.35;
+  color: var(--muted);
+  background: var(--btn);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0.1rem 0.5rem;
+  cursor: pointer;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.chip:hover { color: var(--text); border-color: var(--accent); }
+.chip:disabled { opacity: 0.4; cursor: default; }
+.chip:disabled:hover { color: var(--muted); border-color: var(--border); }
+a.chip:hover { color: var(--accent); }
 
 .book-title-cell { display: flex; align-items: center; gap: 0.65rem; min-width: 0; }
 .book-title-text { min-width: 0; }
