@@ -564,6 +564,32 @@ function openEditBook(book) {
       setBusy(fetchCoverBtn, false);
     }
   });
+  const uploadInput = el("input", { type: "file", accept: "image/*" });
+  uploadInput.hidden = true;
+  const uploadBtn = el("button", { type: "button", class: "btn btn-edit", text: "Upload image" });
+  uploadBtn.addEventListener("click", () => uploadInput.click());
+  uploadInput.addEventListener("change", async () => {
+    const file = uploadInput.files && uploadInput.files[0];
+    if (!file) return;
+    setBusy(uploadBtn, true, "Uploading…");
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      await requestJSON("/api/books/" + encodeURIComponent(book.id) + "/cover/upload", { method: "POST", body: form });
+      toast("success", "Cover uploaded", file.name);
+      coverNote.remove();
+      coverImg.src = "/api/books/" + encodeURIComponent(book.id) + "/cover?v=" + Date.now();
+      if (!coverImg.parentNode) coverRow.prepend(coverImg);
+      await loadBooks();
+    } catch (err) {
+      showError(err);
+    } finally {
+      setBusy(uploadBtn, false);
+      uploadInput.value = "";
+    }
+  });
+  coverRow.appendChild(uploadBtn);
+  coverRow.appendChild(uploadInput);
   coverRow.appendChild(fetchCoverBtn);
   form.appendChild(coverRow);
 

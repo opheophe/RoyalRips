@@ -6,7 +6,7 @@ import asyncio
 import shutil
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 
 from ..epub import generate_epub
@@ -309,6 +309,33 @@ async def fetch_cover(book_id: str, request: Request, user: str = Depends(requir
     data = await asyncio.to_thread(fetch_cover_image, cover_url)
     if not data:
         raise HTTPException(status_code=502, detail="Could not download the cover image")
+    state.books.save_cover(book.id, data)
+    book.has_cover = True
+    state.books.update_book(book)
+    return JSONResponse({"ok": True, "book": book_json(state, book)})
+
+
+def _looks_like_image(data: bytes) -> bool:
+    return (
+        data.startswith(b"\xff\xd8\xff")
+        or data.startswith(b"\x89PNG\r\n\x1a\n")
+        or (data[:4] == b"RIFF" and data[8:12] == b"WEBP")
+        or data[:6] in (b"GIF87a", b"GIF89a")
+    )
+
+
+@router.post("/books/{book_id}/cover/upload")
+async def upload_cover(
+    book_id: str,
+    request: Request,
+    user: str = Depends(require_login),
+    file: UploadFile = File(...),
+):
+    state = get_state(request)
+    book = find_book(state, book_id)
+    data = await file.read()
+    if not data or not _looks_like_image(data):
+        raise HTTPException(status_code=400, detail="Choose a valid image file (JPEG, PNG, GIF or WebP)")
     state.books.save_cover(book.id, data)
     book.has_cover = True
     state.books.update_book(book)

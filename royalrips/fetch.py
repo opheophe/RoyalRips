@@ -126,6 +126,8 @@ class FetchJob:
             if gone:
                 self._mark_deleted(book, result)
                 detail = "Book no longer exists (404/410)"
+            elif list_failed:
+                detail = "chapter list failed"
             else:
                 if fetched:
                     self.chapters.merge_chapters(book.id, fetched)

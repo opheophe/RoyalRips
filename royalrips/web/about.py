@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import re
 import time
 
@@ -45,16 +46,28 @@ def _newer(latest: str, current: str) -> bool:
     return _parse_version(latest) > _parse_version(current)
 
 
+def _github_headers() -> dict:
+    headers = {"Accept": "application/vnd.github+json"}
+    token = os.environ.get("ROYALRIPS_GITHUB_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    return headers
+
+
 async def check_for_updates() -> dict:
     """Fetch the latest release now and update the cache."""
     error = ""
     try:
         async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
-            resp = await client.get(
-                _RELEASES_API, headers={"Accept": "application/vnd.github+json"}
-            )
-            resp.raise_for_status()
-            _latest_cache["data"] = resp.json()
+            resp = await client.get(_RELEASES_API, headers=_github_headers())
+            if resp.status_code == 404:
+                # No published release yet, or a private repository the
+                # unauthenticated request cannot see. Treat it as "no release"
+                # instead of an error.
+                _latest_cache["data"] = None
+            else:
+                resp.raise_for_status()
+                _latest_cache["data"] = resp.json()
     except Exception as exc:
         error = str(exc)
     _latest_cache["ts"] = time.time()

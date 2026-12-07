@@ -229,18 +229,17 @@ class JobRegistry:
                     reason = str(exc) or "unknown error"
                 if content is None:
                     failed += 1
+                    message = f"Could not fetch chapter {chapter.name}: {reason or 'could not be fetched'}"
                     errors.append(f"{chapter.name}: {reason or 'could not be fetched'}")
                     job.detail = "failed"
-                    self._log(
-                        job,
-                        "ERROR",
-                        f"Could not fetch chapter {chapter.name}: {reason or 'could not be fetched'}",
-                    )
+                    self._log(job, "ERROR", message)
+                    logs.log_error(message)
                 else:
                     fetched += 1
                     ok_urls.add(chapter.url)
                     job.detail = "ok"
                     self._log(job, "INFO", f"Fetched chapter: {chapter.name}")
+                    logs.log_operation(f"Fetched chapter: {chapter.name}", "Books")
                 if index < len(chapters) - 1 and not job.cancel.is_set():
                     time.sleep(max(0, delay_ms) / 1000)
 
@@ -264,6 +263,11 @@ class JobRegistry:
                 job,
                 "INFO",
                 f"Finished: {fetched} chapter(s) fetched" + (f", {failed} failed" if failed else ""),
+            )
+            logs.log_operation(
+                f"Chapter fetch finished for {book.title or book.id}: "
+                f"{fetched} fetched, {failed} failed",
+                "Books",
             )
             self._publish_chapter(job, book, fetched, failed, errors)
         except Exception as exc:  # pragma: no cover - defensive
@@ -293,21 +297,22 @@ class JobRegistry:
         if progress.detail:
             job.detail = progress.detail
         if progress.phase == "list":
-            self._log(
-                job,
-                "INFO",
-                f"Checked {progress.label or 'book'}: {progress.detail or 'no new chapters'}",
-            )
+            message = f"Checked {progress.label or 'book'}: {progress.detail or 'no new chapters'}"
+            self._log(job, "INFO", message)
+            logs.log_operation(message, "Books")
         elif progress.phase == "chapters":
             level = "ERROR" if progress.outcome == "failed" else "INFO"
             verb = "Fetched" if progress.outcome != "failed" else "Failed to fetch"
-            self._log(job, level, f"{verb}: {progress.label or 'chapter'}")
+            message = f"{verb}: {progress.label or 'chapter'}"
+            self._log(job, level, message)
+            if progress.outcome == "failed":
+                logs.log_error(message)
+            else:
+                logs.log_operation(f"{verb} chapter: {progress.label or 'chapter'}", "Books")
         elif progress.phase == "save":
-            self._log(
-                job,
-                "INFO",
-                f"{progress.label or 'Book'}: {progress.detail or 'EPUB generated'}",
-            )
+            message = f"{progress.label or 'Book'}: {progress.detail or 'EPUB generated'}"
+            self._log(job, "INFO", message)
+            logs.log_operation(message, "Books")
 
     def _book_updated(self, book: Book) -> None:
         # The API reads from XML on each request, so nothing to cache.

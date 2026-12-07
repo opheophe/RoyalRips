@@ -245,6 +245,7 @@ jobs:
 | `ROYALRIPS_COOKIE_SECURE` | `false` | Set `true` behind HTTPS |
 | `ROYALRIPS_TRUST_PROXY` | `false` | Read `X-Forwarded-For` for the login lockout |
 | `ROYALRIPS_NO_BROWSER` | unset | Set `1` to stop the launcher opening a browser |
+| `ROYALRIPS_GITHUB_TOKEN` | unset | GitHub token so the About update check can read a private repo's releases |
 
 Settings are stored in `Settings.ini`. The web app keeps the existing file
 format and adds a `[Web]` section for rows per page, timezone, log retention and
