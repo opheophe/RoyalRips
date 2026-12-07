@@ -15,7 +15,8 @@ const readerState = {
 
 function initReader() {
   qs("#reader-book").addEventListener("change", (event) => selectBook(event.target.value));
-  qs("#reader-toggle").addEventListener("click", toggleSidebar);
+  qs("#reader-collapse").addEventListener("click", () => setSidebar(false));
+  qs("#reader-expand").addEventListener("click", () => setSidebar(true));
   qs("#reader-next").addEventListener("click", () => goChapter(1));
   qs("#reader-scroll").addEventListener("scroll", scheduleSave);
 
@@ -146,6 +147,7 @@ function showEmpty() {
   qs("#reader-empty").hidden = false;
   qs("#reader-article").hidden = true;
   qs("#reader-next").disabled = true;
+  qs("#reader-chapter-name").textContent = "";
 }
 
 function goChapter(delta) {
@@ -154,12 +156,9 @@ function goChapter(delta) {
   openChapter(readerState.chapters[index].url, 0);
 }
 
-function toggleSidebar() {
-  setSidebar(qs("#reader-layout").classList.contains("sidebar-collapsed"));
-}
-
 function setSidebar(visible) {
   qs("#reader-layout").classList.toggle("sidebar-collapsed", !visible);
+  qs("#reader-expand").hidden = visible;
   try { localStorage.setItem(READER_SIDEBAR_KEY, visible ? "1" : "0"); } catch (_) {}
 }
 
