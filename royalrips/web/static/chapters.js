@@ -407,6 +407,8 @@ function chapterActionsCell(ch) {
   const index = chaptersState.chapters.indexOf(ch);
   actions.appendChild(chipButton("Edit name", "chip-name", () => renameChapter(ch), "Edit the chapter name"));
   actions.appendChild(chipButton("Edit text", "chip-text", () => editChapter(ch), "Open in the editor"));
+  const refetchChip = chipButton("Refetch", "chip-refetch", () => refetchChapter(ch, refetchChip), "Fetch the chapter again and compare it with the current version");
+  actions.appendChild(refetchChip);
   actions.appendChild(chipButton(
     ch.hidden ? "Show" : "Hide",
     "chip-toggle",
@@ -445,6 +447,71 @@ async function renameChapter(chapter) {
 function editChapter(chapter) {
   window.location.href = "/editor?book=" + encodeURIComponent(chaptersState.bookId) +
     "&file=" + encodeURIComponent(chapter.filename || "");
+}
+
+async function refetchChapter(chapter, button) {
+  if (!chaptersState.bookId) return;
+  if (button) {
+    button.disabled = true;
+    button.textContent = "Fetching…";
+  }
+  try {
+    const data = await sendJSON(
+      "/api/books/" + encodeURIComponent(chaptersState.bookId) + "/chapters/refetch",
+      "POST",
+      { url: chapter.url },
+    );
+    openRefetchCompare(chapter, data);
+  } catch (err) {
+    showError(err);
+  } finally {
+    if (button) {
+      button.disabled = false;
+      button.textContent = "Refetch";
+    }
+  }
+}
+
+function openRefetchCompare(chapter, data) {
+  const wrap = el("div", { class: "refetch-wrap" });
+  if (!data.changed) {
+    wrap.appendChild(el("p", { class: "muted refetch-same", text: "No differences detected between the current and fetched content." }));
+  }
+  const grid = el("div", { class: "refetch-compare" });
+  grid.appendChild(refetchPane("Current version", data.old_html));
+  grid.appendChild(refetchPane("New fetch", data.new_html));
+  wrap.appendChild(grid);
+
+  openModal({
+    title: "Refetch: " + (chapter.name || "chapter"),
+    wide: true,
+    body: wrap,
+    actions: [
+      { label: "Keep current" },
+      {
+        label: "Accept new fetch",
+        class: "primary",
+        onClick: async () => {
+          await sendJSON(
+            "/api/books/" + encodeURIComponent(chaptersState.bookId) + "/chapters/refetch/accept",
+            "POST",
+            { token: data.token },
+          );
+          toast("success", "Chapter replaced", chapter.name || "");
+          await loadBook(chaptersState.bookId);
+        },
+      },
+    ],
+  });
+}
+
+function refetchPane(label, html) {
+  const pane = el("section", { class: "refetch-pane" });
+  pane.appendChild(el("div", { class: "refetch-pane-head", text: label }));
+  const body = el("div", { class: "chapter-content refetch-pane-body" });
+  body.innerHTML = html || '<p class="muted">(empty)</p>';
+  pane.appendChild(body);
+  return pane;
 }
 
 async function toggleHiddenChapter(chapter) {

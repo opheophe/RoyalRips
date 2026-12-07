@@ -145,7 +145,13 @@ def _strip_antipiracy(html: str) -> str:
     return html
 
 
-def fetch_chapter(url: str, book_id: str, chapter_url: str, chapters_manager) -> str | None:
+def fetch_chapter(
+    url: str,
+    book_id: str,
+    chapter_url: str,
+    chapters_manager,
+    save: bool = True,
+) -> str | None:
     try:
         raw = http.get(url, timeout=15).decode("utf-8", errors="replace")
     except http.HttpError as exc:
@@ -157,7 +163,8 @@ def fetch_chapter(url: str, book_id: str, chapter_url: str, chapters_manager) ->
         return None
     content = _strip_antipiracy(content)
     content = _download_images(content, book_id, chapters_manager)
-    chapters_manager.save_chapter_html(book_id, chapter_url, content)
+    if save:
+        chapters_manager.save_chapter_html(book_id, chapter_url, content)
     return content
 
 

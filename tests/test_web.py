@@ -313,3 +313,53 @@ def test_healthz(client):
     response = client.get("/healthz")
     assert response.status_code == 200
     assert response.json()["ok"] is True
+
+
+def test_refetch_preview_and_accept(client, app, monkeypatch):
+    from royalrips.models import Chapter
+    from royalrips.web import chapters_api
+
+    created = client.post(
+        "/api/books",
+        json={
+            "url": "https://example.com/fiction/1/x",
+            "title": "Refetch Book",
+            "author": "Author",
+            "fetch_info": False,
+        },
+    )
+    assert created.status_code == 201
+    book_id = created.json()["book"]["id"]
+    url = "https://example.com/fiction/1/x/chapter/1"
+
+    state = app.state.royalrips
+    state.chapters.save_chapter_html(book_id, url, "<p>old text</p>")
+    state.chapters.save_chapters(
+        book_id, [Chapter(name="One", date="2026-01-01", url=url, fetched=True)]
+    )
+
+    def fake_fetch(chapter_url, book_id_arg, chapter_url_arg, manager, save=True):
+        assert save is False
+        return "<p>new text</p>"
+
+    monkeypatch.setattr(chapters_api, "epub_fetch_chapter", fake_fetch)
+
+    preview = client.post(
+        f"/api/books/{book_id}/chapters/refetch", json={"url": url}
+    )
+    assert preview.status_code == 200
+    data = preview.json()
+    assert data["changed"] is True
+    assert "old text" in data["old_html"]
+    assert "new text" in data["new_html"]
+
+    accepted = client.post(
+        f"/api/books/{book_id}/chapters/refetch/accept", json={"token": data["token"]}
+    )
+    assert accepted.status_code == 200
+    assert "new text" in state.chapters.load_chapter_html(book_id, url)
+
+    reused = client.post(
+        f"/api/books/{book_id}/chapters/refetch/accept", json={"token": data["token"]}
+    )
+    assert reused.status_code == 410

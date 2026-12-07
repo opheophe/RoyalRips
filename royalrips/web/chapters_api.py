@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import mimetypes
+import time
+import uuid
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -19,6 +21,18 @@ from .reader import sanitize
 from .state import get_state
 
 router = APIRouter(prefix="/api/books/{book_id}", tags=["chapters"])
+
+# Fetched chapter content waiting for the user to accept or reject it.
+# Tokens live in-process and expire, which is fine for this single-user app.
+_REFETCH_TTL = 900
+_refetch_cache: dict[str, tuple[float, str, str, str]] = {}
+
+
+def _prune_refetch_cache() -> None:
+    now = time.time()
+    for token, (stamp, *_rest) in list(_refetch_cache.items()):
+        if now - stamp > _REFETCH_TTL:
+            _refetch_cache.pop(token, None)
 
 
 def _stored(state, book_id: str) -> list[Chapter]:
@@ -193,6 +207,63 @@ async def preview_chapter(
             raise HTTPException(status_code=404, detail="Chapter content is not available yet")
     segments = [{"text": text, "tags": sorted(tags)} for text, tags in format_preview(raw)]
     return JSONResponse({"ok": True, "segments": segments})
+
+
+@router.post("/chapters/refetch")
+async def refetch_chapter(book_id: str, request: Request, user: str = Depends(require_login)):
+    """Fetch a chapter again and return both versions for comparison."""
+    state = get_state(request)
+    book = find_book(state, book_id)
+    payload = await request.json()
+    url = str(payload.get("url") or "")
+    if not url:
+        raise HTTPException(status_code=400, detail="A chapter URL is required")
+    stored = _stored(state, book.id)
+    if not any(ch.url == url for ch in stored):
+        raise HTTPException(status_code=404, detail="Chapter not found")
+    old_raw = state.chapters.load_chapter_html(book.id, url) or ""
+    try:
+        new_raw = await asyncio.to_thread(
+            epub_fetch_chapter, url, book.id, url, state.chapters, save=False
+        )
+    except ScrapeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+    if new_raw is None:
+        raise HTTPException(status_code=502, detail="Royal Road did not return a chapter body")
+    _prune_refetch_cache()
+    token = uuid.uuid4().hex
+    _refetch_cache[token] = (time.time(), book.id, url, new_raw)
+    return JSONResponse({
+        "ok": True,
+        "token": token,
+        "changed": new_raw != old_raw,
+        "old_html": _sanitize(state, book.id, old_raw),
+        "new_html": _sanitize(state, book.id, new_raw),
+    })
+
+
+@router.post("/chapters/refetch/accept")
+async def accept_refetch(book_id: str, request: Request, user: str = Depends(require_login)):
+    """Replace a chapter with the content that was just fetched."""
+    state = get_state(request)
+    book = find_book(state, book_id)
+    payload = await request.json()
+    token = str(payload.get("token") or "")
+    entry = _refetch_cache.pop(token, None)
+    if entry is None:
+        raise HTTPException(status_code=410, detail="The fetched preview expired; refetch the chapter")
+    stamp, cached_book, url, raw = entry
+    if cached_book != book.id or time.time() - stamp > _REFETCH_TTL:
+        raise HTTPException(status_code=410, detail="The fetched preview expired; refetch the chapter")
+    stored = _stored(state, book.id)
+    chapter = next((ch for ch in stored if ch.url == url), None)
+    if chapter is None:
+        raise HTTPException(status_code=404, detail="Chapter not found")
+    state.chapters.save_chapter_html(book.id, url, raw)
+    chapter.fetched = True
+    state.chapters.save_chapters(book.id, stored)
+    _refresh_book(state, book, stored, epub=True)
+    return JSONResponse({"ok": True, "book": book_json(state, book, include_chapters=True)})
 
 
 @router.get("/chapters/content")

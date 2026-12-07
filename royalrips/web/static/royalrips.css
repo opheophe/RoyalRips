@@ -215,12 +215,14 @@ a.btn.btn-danger { color: var(--danger); }
 .chip-move:hover { color: var(--teal); border-color: var(--teal); background: rgba(79, 195, 217, 0.14); }
 .chip-link { color: var(--ok); border-color: rgba(62, 207, 142, 0.55); }
 .chip-link:hover { color: var(--ok); border-color: var(--ok); background: rgba(62, 207, 142, 0.14); }
+.chip-refetch { color: var(--fire); border-color: rgba(255, 122, 24, 0.55); }
+.chip-refetch:hover { color: var(--fire); border-color: var(--fire); background: rgba(255, 122, 24, 0.14); }
 .tag-chip { color: var(--text); }
 .tag-chip.empty { color: var(--muted); border-style: dashed; }
 .tag-chip:hover { color: var(--accent); border-color: var(--accent); background: rgba(79, 140, 255, 0.12); }
 
 /* Chapters table: keep the chapter name from eating the whole row. */
-#chapters-table { table-layout: fixed; min-width: 980px; }
+#chapters-table { table-layout: fixed; min-width: 1020px; }
 #chapters-table .check-col { width: 38px; }
 #chapters-table .num { width: 48px; }
 #chapters-table .col-title { width: auto; min-width: 0; overflow-wrap: anywhere; }
@@ -228,7 +230,7 @@ a.btn.btn-danger { color: var(--danger); }
 #chapters-table th:nth-child(4) { width: 110px; }
 #chapters-table th:nth-child(5) { width: 96px; }
 #chapters-table th:nth-child(6) { width: 120px; }
-#chapters-table .actions-col { width: 390px; }
+#chapters-table .actions-col { width: 430px; }
 #chapters-table .actions-cell { white-space: normal; }
 
 a.btn.ghost {
@@ -353,6 +355,33 @@ a.btn.ghost:hover { color: var(--text); border-color: var(--border); }
   margin-top: auto;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
+}
+
+/* Refetch preview: current vs freshly fetched chapter. */
+.refetch-same { margin: 0 0 0.75rem; }
+.refetch-compare { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.9rem; }
+.refetch-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--inset);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.refetch-pane-head {
+  padding: 0.45rem 0.75rem;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.74rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.refetch-pane-body { padding: 0.75rem 0.85rem; max-height: 58vh; overflow-y: auto; }
+
+@media (max-width: 800px) {
+  .refetch-compare { grid-template-columns: minmax(0, 1fr); }
 }
 .selection-card { padding: 0.6rem 0.8rem; margin-bottom: 1rem; }
 .selection-bar { display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap; }
