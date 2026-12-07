@@ -285,7 +285,13 @@ async def cover(book_id: str, request: Request, user: str = Depends(require_logi
     path = state.books.book_dir(book.id) / "cover.jpg"
     if not path.is_file():
         raise HTTPException(status_code=404, detail="No cover")
-    return FileResponse(path, media_type="image/jpeg")
+    with open(path, "rb") as handle:
+        head = handle.read(16)
+    return FileResponse(
+        path,
+        media_type=_image_media_type(head),
+        headers={"Cache-Control": "no-store, max-age=0"},
+    )
 
 
 @router.post("/books/{book_id}/cover")
@@ -312,6 +318,9 @@ async def fetch_cover(book_id: str, request: Request, user: str = Depends(requir
     state.books.save_cover(book.id, data)
     book.has_cover = True
     state.books.update_book(book)
+    stored = state.chapters.get_chapters(book.id)
+    if stored:
+        await asyncio.to_thread(generate_epub, book.id, stored, book, state.chapters)
     return JSONResponse({"ok": True, "book": book_json(state, book)})
 
 
@@ -322,6 +331,18 @@ def _looks_like_image(data: bytes) -> bool:
         or (data[:4] == b"RIFF" and data[8:12] == b"WEBP")
         or data[:6] in (b"GIF87a", b"GIF89a")
     )
+
+
+def _image_media_type(data: bytes) -> str:
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return "image/jpeg"
 
 
 @router.post("/books/{book_id}/cover/upload")
@@ -339,6 +360,9 @@ async def upload_cover(
     state.books.save_cover(book.id, data)
     book.has_cover = True
     state.books.update_book(book)
+    stored = state.chapters.get_chapters(book.id)
+    if stored:
+        await asyncio.to_thread(generate_epub, book.id, stored, book, state.chapters)
     return JSONResponse({"ok": True, "book": book_json(state, book)})
 
 

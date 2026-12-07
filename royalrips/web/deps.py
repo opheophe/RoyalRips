@@ -63,6 +63,18 @@ def chapter_json(chapters: ChaptersManager, book_id: str, chapter: Chapter) -> d
     }
 
 
+def _cover_url(state: AppState, book: Book) -> str:
+    """Cover URL with a version so a new upload busts the browser cache."""
+    if not book.has_cover:
+        return ""
+    path = state.books.book_dir(book.id) / "cover.jpg"
+    try:
+        version = path.stat().st_mtime_ns
+    except OSError:
+        version = 0
+    return f"/api/books/{book.id}/cover?v={version}"
+
+
 def book_json(state: AppState, book: Book, *, include_chapters: bool = False) -> dict:
     payload = {
         "id": book.id,
@@ -78,7 +90,7 @@ def book_json(state: AppState, book: Book, *, include_chapters: bool = False) ->
         "has_cover": book.has_cover,
         "last_server_update": book.last_server_update,
         "session_fetched": book.id in state.jobs.session_fetched,
-        "cover_url": f"/api/books/{book.id}/cover" if book.has_cover else "",
+        "cover_url": _cover_url(state, book),
     }
     if include_chapters:
         stored = state.chapters.get_chapters(book.id)

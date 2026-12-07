@@ -363,3 +363,32 @@ def test_refetch_preview_and_accept(client, app, monkeypatch):
         f"/api/books/{book_id}/chapters/refetch/accept", json={"token": data["token"]}
     )
     assert reused.status_code == 410
+
+
+def test_cover_url_is_versioned_and_sent_uncached(client, app):
+    created = client.post(
+        "/api/books",
+        json={
+            "url": "https://example.com/fiction/2/x",
+            "title": "Cover Book",
+            "author": "Author",
+            "fetch_info": False,
+        },
+    )
+    assert created.status_code == 201
+    book_id = created.json()["book"]["id"]
+
+    state = app.state.royalrips
+    state.books.save_cover(book_id, b"\xff\xd8\xff" + b"0" * 16)
+    book = state.books.get_book(book_id)
+    book.has_cover = True
+    state.books.update_book(book)
+
+    listed = client.get("/api/books").json()["books"]
+    cover_url = next(item["cover_url"] for item in listed if item["id"] == book_id)
+    assert cover_url.startswith(f"/api/books/{book_id}/cover?v=")
+
+    response = client.get(cover_url)
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("image/jpeg")
+    assert response.headers["cache-control"] == "no-store, max-age=0"

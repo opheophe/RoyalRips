@@ -217,7 +217,7 @@ function coverThumb(book, large) {
   const wrap = el("div", { class: large ? "cover-large" : "cover-thumb" });
   if (book.has_cover) {
     wrap.appendChild(el("img", {
-      src: "/api/books/" + encodeURIComponent(book.id) + "/cover",
+      src: book.cover_url || ("/api/books/" + encodeURIComponent(book.id) + "/cover"),
       alt: "",
       loading: "lazy",
     }));
