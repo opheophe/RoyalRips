@@ -67,14 +67,6 @@ function jfNotifKindLabel(kind) {
   return "Info";
 }
 
-// Log lines carry an epoch timestamp; show wall-clock time in the reader's zone.
-function jfNotifClock(ts) {
-  const date = new Date(Number(ts) * 1000);
-  if (isNaN(date.getTime())) return "";
-  const p = (n) => String(n).padStart(2, "0");
-  return p(date.getHours()) + ":" + p(date.getMinutes()) + ":" + p(date.getSeconds());
-}
-
 function jfNotifWhen(ts) {
   const date = new Date(Number(ts) * 1000);
   if (isNaN(date.getTime())) return "";
@@ -400,7 +392,7 @@ function jfNotifRenderDetail(event) {
         });
         row.appendChild(el("span", {
           class: "notif-log-time",
-          text: jfNotifClock(line.ts),
+          text: jfNotifWhen(line.ts),
         }));
         row.appendChild(el("span", { class: "notif-log-level", text: level }));
         row.appendChild(el("span", {

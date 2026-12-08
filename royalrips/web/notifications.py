@@ -113,10 +113,15 @@ class NotificationStore:
                 text = _clean(item.get("message"), MAX_MESSAGE_CHARS)
                 if not text:
                     continue
+                try:
+                    line_ts = float(item.get("ts"))
+                except (TypeError, ValueError):
+                    line_ts = now
                 event["details"].append(
                     {
                         "level": _clean(item.get("level"), 10).upper() or "INFO",
                         "message": text,
+                        "ts": line_ts,
                     }
                 )
                 if len(event["details"]) >= MAX_DETAIL_LINES:

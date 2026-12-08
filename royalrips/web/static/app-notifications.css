@@ -221,7 +221,7 @@
 }
 .notif-log-line {
   display: grid;
-  grid-template-columns: 4.6rem 3.6rem minmax(0, 1fr);
+  grid-template-columns: 10rem 3.6rem minmax(0, 1fr);
   gap: 0.5rem;
   padding: 0.22rem 0.85rem;
   border-bottom: 1px solid rgba(255, 255, 255, 0.04);

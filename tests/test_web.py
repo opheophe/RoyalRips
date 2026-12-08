@@ -242,6 +242,24 @@ def test_fetch_job_publishes_one_notification_with_details(client):
     relevant = [event for event in events if event["title"] == "Check and fetch finished"]
     assert len(relevant) == 1
     assert relevant[0]["details"][0]["message"] == "Checked Example: 2 new chapter(s)"
+    assert relevant[0]["details"][0]["ts"] == 1.0
+
+
+def test_notification_details_keep_timestamps(client):
+    state = client.app.state.royalrips
+    event = state.notifications.publish(
+        "error",
+        "Failed",
+        "Something failed.",
+        details=[
+            {"level": "ERROR", "message": "with ts", "ts": 123.5},
+            {"level": "ERROR", "message": "without ts"},
+        ],
+    )
+
+    details = event["details"]
+    assert details[0]["ts"] == 123.5
+    assert details[1]["ts"] > 0
 
 
 def test_identical_notifications_are_deduped(client):
