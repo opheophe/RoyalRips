@@ -102,8 +102,6 @@ class FetchJob:
         for index, book in enumerate(books):
             if self.should_cancel():
                 return
-            if book.badge == "Deleted":
-                continue
             before = len(self.chapters.get_chapters(book.id))
 
             started = time.monotonic()
@@ -160,8 +158,6 @@ class FetchJob:
         book_chapters: dict[str, list[Chapter]] = {}
         all_to_fetch: list[tuple[Book, Chapter]] = []
         for book in books:
-            if book.badge == "Deleted":
-                continue
             stored = self.chapters.get_chapters(book.id)
             book_chapters[book.id] = stored
             all_to_fetch.extend((book, ch) for ch in stored if not ch.fetched)
@@ -267,9 +263,10 @@ class FetchJob:
         self._save_book(book, result)
 
     def _mark_deleted(self, book, result):
-        if book.badge == "Deleted":
+        if book.badge == "Deleted" and book.status == "Inactive":
             return
         book.badge = "Deleted"
+        book.status = "Inactive"
         book.modified_at = _now_iso()
         result.books_deleted += 1
         self._save_book(book, result)

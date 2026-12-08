@@ -184,7 +184,7 @@ def test_epub_error_isolated_to_that_book(store):
     assert books.get_book("b1").chapters_fetched == 1
 
 
-def test_book_gone_sets_deleted_badge_and_keeps_status(store):
+def test_book_gone_sets_deleted_badge_and_inactive_status(store):
     books, chapters = store
     book = Book(url="u", id="b1", title="Book", status="Complete")
     books.add_book(book)
@@ -198,27 +198,28 @@ def test_book_gone_sets_deleted_badge_and_keeps_status(store):
     assert result.books_deleted == 1
     reloaded = books.get_book("b1")
     assert reloaded.badge == "Deleted"
-    assert reloaded.status == "Complete"
+    assert reloaded.status == "Inactive"
 
 
-def test_deleted_badge_books_are_skipped(store):
+def test_deleted_badge_does_not_block_fetch(store):
     books, chapters = store
-    book = Book(url="u", id="b1", title="Book", badge="Deleted")
+    book = Book(url="u", id="b1", title="Book", badge="Deleted", status="Active")
     books.add_book(book)
     chapters.save_chapters("b1", [chapter("a", "u1")])
 
-    calls = []
+    list_calls = []
+    chapter_calls = []
     job = make_job(
         store,
-        list_fetcher=lambda url: calls.append(url) or [],
-        chapter_fetcher=lambda *args: calls.append(args[2]) or None,
+        list_fetcher=lambda url: list_calls.append(url) or [],
+        chapter_fetcher=lambda url, book_id, chapter_url, cm: chapter_calls.append(chapter_url) or "<p>x</p>",
     )
 
     result = job.run([book])
 
-    assert calls == []
-    assert result.chapters_fetched == 0
-    assert books.get_book("b1").badge == "Deleted"
+    assert list_calls == ["u"]
+    assert chapter_calls == ["u1"]
+    assert result.chapters_fetched == 1
 
 
 def test_empty_targets_is_a_no_op(store):

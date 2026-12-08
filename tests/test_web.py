@@ -146,7 +146,7 @@ def test_book_crud_and_status(client):
     assert client.get("/api/books").json()["books"] == []
 
 
-def test_refresh_info_marks_deleted_as_badge(client, monkeypatch):
+def test_refresh_info_marks_deleted_as_badge_and_inactive(client, monkeypatch):
     created = client.post(
         "/api/books",
         json={
@@ -172,7 +172,42 @@ def test_refresh_info_marks_deleted_as_badge(client, monkeypatch):
     payload = response.json()
     assert payload["deleted"] is True
     assert payload["book"]["badge"] == "Deleted"
-    assert payload["book"]["status"] == "Active"
+    assert payload["book"]["status"] == "Inactive"
+
+
+def test_fetch_all_targets_only_active_books(client, monkeypatch):
+    ids = {}
+    for status in ("Active", "Complete", "Inactive"):
+        created = client.post(
+            "/api/books",
+            json={
+                "url": f"https://www.royalroad.com/fiction/{status.lower()}",
+                "title": status,
+                "status": status,
+                "fetch_info": False,
+            },
+        )
+        ids[status] = created.json()["book"]["id"]
+
+    captured = {}
+    state = client.app.state.royalrips
+
+    def fake_start_fetch(books, delay_ms=0):
+        captured["ids"] = [book.id for book in books]
+
+        class Job:
+            id = "job-test"
+
+            def as_dict(self):
+                return {"id": self.id}
+
+        return Job()
+
+    monkeypatch.setattr(state.jobs, "start_fetch", fake_start_fetch)
+    response = client.post("/api/fetch", json={})
+
+    assert response.status_code == 202
+    assert captured["ids"] == [ids["Active"]]
 
 
 def test_notifications_api(client):
