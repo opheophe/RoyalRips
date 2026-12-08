@@ -125,8 +125,9 @@ def test_book_crud_and_status(client):
     assert book["tags"] == ["Fantasy", "Adventure"]
 
     listing = client.get("/api/books").json()
-    assert listing["statuses"] == ["Active", "Complete", "Inactive", "Deleted"]
+    assert listing["statuses"] == ["Active", "Complete", "Inactive"]
     assert "Ongoing" in listing["badges"]
+    assert "Deleted" in listing["badges"]
     assert len(listing["books"]) == 1
 
     updated = client.put(
@@ -143,6 +144,35 @@ def test_book_crud_and_status(client):
     deleted = client.delete(f"/api/books/{book['id']}")
     assert deleted.status_code == 200
     assert client.get("/api/books").json()["books"] == []
+
+
+def test_refresh_info_marks_deleted_as_badge(client, monkeypatch):
+    created = client.post(
+        "/api/books",
+        json={
+            "url": "https://www.royalroad.com/fiction/2/gone",
+            "title": "Gone",
+            "author": "Author",
+            "status": "Active",
+            "fetch_info": False,
+        },
+    )
+    book = created.json()["book"]
+
+    from royalrips.scrape import BookGone
+    from royalrips.web import books_api
+
+    def gone(url):
+        raise BookGone(url)
+
+    monkeypatch.setattr(books_api, "fetch_book_info", gone)
+    response = client.post(f"/api/books/{book['id']}/refresh-info")
+
+    assert response.status_code == 410
+    payload = response.json()
+    assert payload["deleted"] is True
+    assert payload["book"]["badge"] == "Deleted"
+    assert payload["book"]["status"] == "Active"
 
 
 def test_notifications_api(client):

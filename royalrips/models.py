@@ -6,13 +6,12 @@ from datetime import datetime, timezone
 # Canonical values used by the web UI and the scraper. Keeping them in one
 # place stops the status filter, the edit dialog and the fetch pipeline from
 # drifting apart.
-STATUSES = ("Active", "Complete", "Inactive", "Deleted")
-BADGES = ("Ongoing", "Completed", "Hiatus", "Inactive", "Dropped", "Stub")
+STATUSES = ("Active", "Complete", "Inactive")
+BADGES = ("Ongoing", "Completed", "Hiatus", "Inactive", "Dropped", "Stub", "Deleted")
 NEXT_STATUS = {
     "Inactive": "Active",
     "Active": "Complete",
     "Complete": "Inactive",
-    "Deleted": "Active",
 }
 
 

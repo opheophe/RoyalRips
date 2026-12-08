@@ -2,6 +2,7 @@ import pytest
 
 from royalrips.fetch import FetchJob
 from royalrips.models import Book, Chapter
+from royalrips.scrape import BookGone
 from royalrips.storage import BooksManager, ChaptersManager
 
 
@@ -181,6 +182,43 @@ def test_epub_error_isolated_to_that_book(store):
     assert result.chapters_fetched == 1
     assert any("EPUB error" in message for _, message in result.errors)
     assert books.get_book("b1").chapters_fetched == 1
+
+
+def test_book_gone_sets_deleted_badge_and_keeps_status(store):
+    books, chapters = store
+    book = Book(url="u", id="b1", title="Book", status="Complete")
+    books.add_book(book)
+
+    def gone(url):
+        raise BookGone(url)
+
+    job = make_job(store, list_fetcher=gone)
+    result = job.run([book])
+
+    assert result.books_deleted == 1
+    reloaded = books.get_book("b1")
+    assert reloaded.badge == "Deleted"
+    assert reloaded.status == "Complete"
+
+
+def test_deleted_badge_books_are_skipped(store):
+    books, chapters = store
+    book = Book(url="u", id="b1", title="Book", badge="Deleted")
+    books.add_book(book)
+    chapters.save_chapters("b1", [chapter("a", "u1")])
+
+    calls = []
+    job = make_job(
+        store,
+        list_fetcher=lambda url: calls.append(url) or [],
+        chapter_fetcher=lambda *args: calls.append(args[2]) or None,
+    )
+
+    result = job.run([book])
+
+    assert calls == []
+    assert result.chapters_fetched == 0
+    assert books.get_book("b1").badge == "Deleted"
 
 
 def test_empty_targets_is_a_no_op(store):

@@ -237,7 +237,7 @@ async def refresh_info(book_id: str, request: Request, user: str = Depends(requi
     try:
         info = await asyncio.to_thread(fetch_book_info, book.url)
     except BookGone:
-        book.status = "Deleted"
+        book.badge = "Deleted"
         state.books.update_book(book)
         return JSONResponse(
             {"ok": False, "deleted": True, "book": book_json(state, book)},
@@ -301,7 +301,7 @@ async def fetch_cover(book_id: str, request: Request, user: str = Depends(requir
     try:
         info = await asyncio.to_thread(fetch_book_info, book.url)
     except BookGone:
-        book.status = "Deleted"
+        book.badge = "Deleted"
         state.books.update_book(book)
         return JSONResponse(
             {"ok": False, "deleted": True, "book": book_json(state, book)},

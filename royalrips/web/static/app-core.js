@@ -149,7 +149,6 @@ function statusClass(status) {
   if (value === "active") return "status-active";
   if (value === "complete") return "status-complete";
   if (value === "inactive") return "status-inactive";
-  if (value === "deleted") return "status-deleted";
   return "status-active";
 }
 
@@ -157,6 +156,15 @@ function statusPill(status) {
   return el("span", {
     class: "status-pill " + statusClass(status),
     text: status || "Active",
+  });
+}
+
+function badgePill(badge) {
+  const value = String(badge || "");
+  const extra = value.toLowerCase() === "deleted" ? " badge-deleted" : "";
+  return el("span", {
+    class: "badge-chip" + extra,
+    text: value,
   });
 }
 

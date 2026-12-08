@@ -260,7 +260,7 @@ function renderBooks() {
     titleCell.appendChild(titleWrap);
 
     const badge = book.badge
-      ? el("span", { class: "badge-chip", text: book.badge })
+      ? badgePill(book.badge)
       : el("span", { class: "muted", text: "—" });
     const progress = book.chapters_found
       ? book.chapters_fetched + " / " + book.chapters_found
@@ -316,7 +316,7 @@ function renderDetail() {
   meta.appendChild(el("p", { class: "muted", text: book.author || "Unknown author" }));
   const pills = el("div", { class: "detail-pills" });
   pills.appendChild(statusPill(book.status));
-  if (book.badge) pills.appendChild(el("span", { class: "badge-chip", text: book.badge }));
+  if (book.badge) pills.appendChild(badgePill(book.badge));
   meta.appendChild(pills);
   if (book.tags && book.tags.length) {
     meta.appendChild(el("p", { class: "book-tags detail-tags", text: book.tags.join(", ") }));

@@ -288,8 +288,8 @@ a.btn.ghost:hover { color: var(--text); border-color: var(--border); }
 .status-active { background: rgba(62, 207, 142, 0.16); color: var(--ok); }
 .status-complete { background: rgba(79, 140, 255, 0.18); color: var(--accent); }
 .status-inactive { background: rgba(147, 161, 179, 0.16); color: var(--muted); }
-.status-deleted { background: rgba(255, 107, 107, 0.16); color: var(--danger); }
 .badge-chip { background: rgba(180, 140, 255, 0.14); color: var(--violet); }
+.badge-deleted { background: rgba(255, 107, 107, 0.16); color: var(--danger); }
 .state-fetched { background: rgba(62, 207, 142, 0.14); color: var(--ok); }
 .state-missing { background: rgba(224, 184, 76, 0.14); color: var(--warn); }
 .state-hidden { background: rgba(147, 161, 179, 0.14); color: var(--muted); }

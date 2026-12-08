@@ -75,7 +75,7 @@ async def fetch_list(book_id: str, request: Request, user: str = Depends(require
     try:
         fetched = await asyncio.to_thread(fetch_chapters, book.url)
     except BookGone:
-        book.status = "Deleted"
+        book.badge = "Deleted"
         state.books.update_book(book)
         raise HTTPException(status_code=410, detail="Royal Road returned 404; the book is marked Deleted")
     except ScrapeError as exc:
