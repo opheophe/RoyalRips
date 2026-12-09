@@ -9,6 +9,7 @@ from royalrips.scrape import (
     _ChapterParser,
     _PageParser,
     fetch_book_info,
+    fetch_book_page,
     fetch_chapters,
 )
 
@@ -81,3 +82,35 @@ def test_fetch_book_info_raises_book_gone_on_404(monkeypatch):
 
     with pytest.raises(BookGone):
         fetch_book_info("https://www.royalroad.com/fiction/1/example")
+
+
+def test_fetch_book_page_reads_info_and_chapters_with_one_request(monkeypatch):
+    page_html = """
+    <html><head>
+      <title>Example Story | Royal Road</title>
+      <meta name="author" content="Author Name">
+    </head><body>
+      <span class="bg-blue-hoki">Ongoing</span>
+      <a class="fiction-tag">Fantasy</a>
+      <table><tbody>
+        <tr class="chapter-row" data-url="/fiction/1/example/chapter/2/two">
+          <td><a href="/fiction/1/example/chapter/2/two">Two</a></td>
+          <td><time unixtime="1700000000"></time></td>
+        </tr>
+      </tbody></table>
+    </body></html>
+    """
+    calls = []
+
+    def fake_get(url, timeout=20):
+        calls.append(url)
+        return page_html.encode("utf-8")
+
+    monkeypatch.setattr(http, "get", fake_get)
+
+    page = fetch_book_page("https://www.royalroad.com/fiction/1/example")
+
+    assert calls == ["https://www.royalroad.com/fiction/1/example"]
+    assert page.info["title"] == "Example Story"
+    assert page.info["badge"] == "Ongoing"
+    assert [c.name for c in page.chapters] == ["Two"]

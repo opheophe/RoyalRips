@@ -7,7 +7,7 @@ from typing import Callable
 
 from .epub import fetch_chapter as epub_fetch_chapter, generate_epub
 from .models import Book, Chapter
-from .scrape import BookGone, fetch_book_info, fetch_chapters
+from .scrape import BookGone, BookPage, fetch_book_page
 from .storage import BooksManager, ChaptersManager
 
 
@@ -19,9 +19,13 @@ def format_eta(seconds: float) -> str:
     return f"{m}m {s}s"
 
 
-def update_last_server_update(book: Book, chapters: list[Chapter]) -> None:
+def update_last_server_update(book: Book, chapters: list[Chapter]) -> bool:
     dates = [ch.date for ch in chapters if ch.date]
-    book.last_server_update = max(dates) if dates else ""
+    latest = max(dates) if dates else ""
+    if latest == book.last_server_update:
+        return False
+    book.last_server_update = latest
+    return True
 
 
 def _now_iso() -> str:
@@ -47,6 +51,7 @@ class FetchResult:
     chapters_fetched: int = 0
     chapters_failed: int = 0
     errors: list[tuple[str, str]] = field(default_factory=list)
+    warnings: list[tuple[str, str]] = field(default_factory=list)
     session_fetched: set[str] = field(default_factory=set)
 
 
@@ -64,9 +69,8 @@ class FetchJob:
         delay_ms: int = 0,
         *,
         should_cancel: Callable[[], bool] = lambda: False,
-        list_fetcher: Callable[[str], list[Chapter]] = fetch_chapters,
+        page_fetcher: Callable[[str], BookPage] = fetch_book_page,
         chapter_fetcher: Callable[..., str | None] = epub_fetch_chapter,
-        info_fetcher: Callable[[str], dict] = fetch_book_info,
         epub_writer: Callable[..., object] = generate_epub,
         on_book_update: Callable[[Book], None] | None = None,
         sleep: Callable[[float], None] = time.sleep,
@@ -75,9 +79,8 @@ class FetchJob:
         self.chapters = chapters
         self.delay_ms = delay_ms
         self.should_cancel = should_cancel
-        self.list_fetcher = list_fetcher
+        self.page_fetcher = page_fetcher
         self.chapter_fetcher = chapter_fetcher
-        self.info_fetcher = info_fetcher
         self.epub_writer = epub_writer
         self.on_book_update = on_book_update
         self.sleep = sleep
@@ -107,15 +110,20 @@ class FetchJob:
             started = time.monotonic()
             gone = False
             list_failed = False
+            info: dict = {}
             try:
-                fetched = self.list_fetcher(book.url)
+                page = self.page_fetcher(book.url)
+                fetched = list(page.chapters)
+                info = page.info
             except BookGone:
                 fetched = []
                 gone = True
             except Exception as exc:
                 fetched = []
                 list_failed = True
-                result.errors.append((book.id, f"chapter list: {exc}"))
+                result.errors.append(
+                    (book.id, f"chapter list: {exc}; no chapters were checked for this book")
+                )
             self._list_times.append(time.monotonic() - started)
             if self.should_cancel():
                 return
@@ -137,9 +145,10 @@ class FetchJob:
                     book.modified_at = _now_iso()
                     self._save_book(book, result)
 
-                update_last_server_update(book, stored)
-                if not list_failed:
-                    self._fetch_info(book, result)
+                server_changed = update_last_server_update(book, stored)
+                info_changed = self._apply_info(book, info, result)
+                if server_changed or info_changed:
+                    self._save_book(book, result)
                 self._notify(book)
 
             self._emit(
@@ -247,20 +256,23 @@ class FetchJob:
         except RuntimeError as exc:
             result.errors.append((book.id, f"save book: {exc}"))
 
-    def _fetch_info(self, book, result):
-        try:
-            info = self.info_fetcher(book.url)
-        except BookGone:
-            self._mark_deleted(book, result)
-            return
-        except Exception as exc:
-            result.errors.append((book.id, f"book info: {exc}"))
-            return
-        if info.get("badge"):
+    def _apply_info(self, book, info, result) -> bool:
+        changed = False
+        if info.get("badge") and info["badge"] != book.badge:
             book.badge = info["badge"]
-        if info.get("tags"):
+            changed = True
+        if info.get("tags") and info["tags"] != book.tags:
             book.tags = info["tags"]
-        self._save_book(book, result)
+            changed = True
+        if not changed and not info.get("badge") and not info.get("tags"):
+            result.warnings.append(
+                (
+                    book.id,
+                    "book info: could not read badge/tags from the book page; "
+                    "they were left unchanged",
+                )
+            )
+        return changed
 
     def _mark_deleted(self, book, result):
         if book.badge == "Deleted" and book.status == "Inactive":

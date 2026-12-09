@@ -185,6 +185,7 @@ class JobRegistry:
             "chapters_fetched": result.chapters_fetched,
             "chapters_failed": result.chapters_failed,
             "errors": [{"book": book_id, "message": message} for book_id, message in result.errors],
+            "warnings": [{"book": book_id, "message": message} for book_id, message in result.warnings],
         }
         with self._lock:
             self.session_fetched |= result.session_fetched
@@ -192,6 +193,9 @@ class JobRegistry:
         for book_id, message in result.errors:
             logs.log_error(f"fetch [{book_id}]: {message}")
             self._log(job, "ERROR", f"[{book_id}] {message}")
+        for book_id, message in result.warnings:
+            logs.log_operation(f"fetch warning [{book_id}]: {message}", "Books")
+            self._log(job, "WARN", f"[{book_id}] {message}")
         self._log(
             job,
             "INFO",
@@ -356,10 +360,19 @@ class JobRegistry:
             parts.append(f"{result.books_deleted} book(s) marked Deleted")
         if result.chapters_failed:
             parts.append(f"{result.chapters_failed} chapter(s) failed")
+        if result.warnings:
+            parts.append(f"{len(result.warnings)} warning(s)")
         if result.errors:
             parts.append(f"{len(result.errors)} error(s)")
-        kind = "error" if result.errors else "success"
-        title = "Check and fetch finished with errors" if result.errors else "Check and fetch finished"
+        if result.errors:
+            kind = "error"
+            title = "Check and fetch finished with errors"
+        elif result.warnings:
+            kind = "warning"
+            title = "Check and fetch finished with warnings"
+        else:
+            kind = "success"
+            title = "Check and fetch finished"
         self.notifications.publish(
             kind,
             title,

@@ -108,9 +108,9 @@ async def add_book(request: Request, user: str = Depends(require_login)):
         except BookGone:
             raise HTTPException(status_code=404, detail="Royal Road returned 404 for that URL")
         except ScrapeError as exc:
-            warning = str(exc)
+            warning = f"Book added, but its badge/tags could not be refreshed: {exc}"
         except Exception as exc:
-            warning = f"Could not fetch book info: {exc}"
+            warning = f"Book added, but its badge/tags could not be refreshed: {exc}"
 
     title = str(payload.get("title") or info.get("title") or "").strip()
     author = str(payload.get("author") or info.get("author") or "").strip()

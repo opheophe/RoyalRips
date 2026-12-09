@@ -41,27 +41,21 @@ def get(url: str, *, timeout: float = 20.0) -> bytes:
     string only for an empty 2xx response body.
     """
     if _HAS_CURL_CFFI:
-        try:
-            resp = _curl_requests.get(
-                url,
-                headers={
-                    "User-Agent": _USER_AGENT,
-                    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,"
-                    "image/avif,image/webp,*/*;q=0.8",
-                    "Accept-Language": "en-US,en;q=0.9",
-                    "Referer": "https://www.royalroad.com/",
-                },
-                timeout=timeout,
-                impersonate="chrome120",
-            )
-            if resp.status_code >= 400:
-                raise HttpError(resp.status_code, url)
-            return resp.content
-        except HttpError:
-            raise
-        except Exception:
-            # Fall through to urllib when curl_cffi fails for any reason.
-            pass
+        resp = _curl_requests.get(
+            url,
+            headers={
+                "User-Agent": _USER_AGENT,
+                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,"
+                "image/avif,image/webp,*/*;q=0.8",
+                "Accept-Language": "en-US,en;q=0.9",
+                "Referer": "https://www.royalroad.com/",
+            },
+            timeout=timeout,
+            impersonate="chrome120",
+        )
+        if resp.status_code >= 400:
+            raise HttpError(resp.status_code, url)
+        return resp.content
 
     req = Request(url, headers={"User-Agent": _USER_AGENT})
     with urlopen(req, timeout=timeout) as resp:

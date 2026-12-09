@@ -2,7 +2,7 @@ import pytest
 
 from royalrips.fetch import FetchJob
 from royalrips.models import Book, Chapter
-from royalrips.scrape import BookGone
+from royalrips.scrape import BookGone, BookPage
 from royalrips.storage import BooksManager, ChaptersManager
 
 
@@ -18,9 +18,8 @@ def store(tmp_path):
 def make_job(store, **kwargs):
     books, chapters = store
     defaults = {
-        "list_fetcher": lambda url: [],
+        "page_fetcher": lambda url: BookPage([], {}),
         "chapter_fetcher": lambda url, book_id, chapter_url, cm: None,
-        "info_fetcher": lambda url: {},
         "epub_writer": lambda *args: "fake.epub",
         "sleep": lambda _seconds: None,
     }
@@ -41,9 +40,11 @@ def test_fetches_missing_chapters_and_regenerates_epub(store):
     epubs = []
     job = make_job(
         store,
-        list_fetcher=lambda url: [chapter("a", "u1", fetched=True), chapter("b", "u2")],
+        page_fetcher=lambda url: BookPage(
+            [chapter("a", "u1", fetched=True), chapter("b", "u2")],
+            {"badge": "Ongoing", "tags": ["Fantasy"]},
+        ),
         chapter_fetcher=chapter_fetcher,
-        info_fetcher=lambda url: {"badge": "Ongoing", "tags": ["Fantasy"]},
         epub_writer=lambda *args: epubs.append(args) or "fake.epub",
     )
 
@@ -73,7 +74,9 @@ def test_new_chapters_bump_counters_and_report_detail(store):
     progress = []
     job = make_job(
         store,
-        list_fetcher=lambda url: [chapter("a", "u1"), chapter("b", "u2", date="2024-05-05")],
+        page_fetcher=lambda url: BookPage(
+            [chapter("a", "u1"), chapter("b", "u2", date="2024-05-05")], {}
+        ),
     )
 
     result = job.run([book], on_progress=progress.append)
@@ -149,9 +152,8 @@ def test_sleeps_between_items_but_not_after_last(store):
         books,
         chapters,
         500,
-        list_fetcher=lambda url: [],
+        page_fetcher=lambda url: BookPage([], {}),
         chapter_fetcher=lambda *args: None,
-        info_fetcher=lambda url: {},
         epub_writer=lambda *args: None,
         sleep=sleeps.append,
     )
@@ -192,7 +194,7 @@ def test_book_gone_sets_deleted_badge_and_inactive_status(store):
     def gone(url):
         raise BookGone(url)
 
-    job = make_job(store, list_fetcher=gone)
+    job = make_job(store, page_fetcher=gone)
     result = job.run([book])
 
     assert result.books_deleted == 1
@@ -211,7 +213,7 @@ def test_deleted_badge_does_not_block_fetch(store):
     chapter_calls = []
     job = make_job(
         store,
-        list_fetcher=lambda url: list_calls.append(url) or [],
+        page_fetcher=lambda url: list_calls.append(url) or BookPage([], {}),
         chapter_fetcher=lambda url, book_id, chapter_url, cm: chapter_calls.append(chapter_url) or "<p>x</p>",
     )
 
@@ -238,9 +240,23 @@ def test_list_fetch_error_is_recorded(store):
     def blocked(url):
         raise RuntimeError("Royal Road blocked the request (HTTP 403)")
 
-    job = make_job(store, list_fetcher=blocked)
+    job = make_job(store, page_fetcher=blocked)
     result = job.run([book])
 
     assert result.errors
     assert any("chapter list" in message for _, message in result.errors)
     assert result.books_updated == 0
+
+
+def test_unreadable_book_info_is_a_warning_not_an_error(store):
+    books, chapters = store
+    book = Book(url="u", id="b1", title="Book")
+    books.add_book(book)
+    chapters.save_chapters("b1", [chapter("a", "u1", fetched=True)])
+
+    job = make_job(store, page_fetcher=lambda url: BookPage([], {}))
+    result = job.run([book])
+
+    assert result.errors == []
+    assert len(result.warnings) == 1
+    assert "left unchanged" in result.warnings[0][1]

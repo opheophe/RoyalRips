@@ -2,6 +2,7 @@
 
 import html
 import re
+from dataclasses import dataclass
 from datetime import datetime
 from html.parser import HTMLParser
 
@@ -25,6 +26,14 @@ class ScrapeError(Exception):
         self.status = status
 
 
+@dataclass
+class BookPage:
+    """Everything the fetch pipeline needs from one book page request."""
+
+    chapters: list[Chapter]
+    info: dict
+
+
 def _raise_if_gone(exc: http.HttpError, url: str) -> None:
     if exc.status in (404, 410):
         raise BookGone(url) from exc
@@ -33,7 +42,15 @@ def _raise_if_gone(exc: http.HttpError, url: str) -> None:
 def _http_error(exc: http.HttpError) -> ScrapeError:
     if exc.status in (404, 410):
         return ScrapeError(f"Royal Road returned HTTP {exc.status}", exc.status)
-    return ScrapeError(f"Royal Road blocked the request (HTTP {exc.status})", exc.status)
+    if exc.status == 403:
+        return ScrapeError(
+            "Royal Road blocked the request (HTTP 403); this is usually Cloudflare bot protection "
+            "or rate limiting",
+            403,
+        )
+    if exc.status == 429:
+        return ScrapeError("Royal Road is rate limiting requests (HTTP 429)", 429)
+    return ScrapeError(f"Royal Road returned HTTP {exc.status}", exc.status)
 
 
 class _PageParser(HTMLParser):
@@ -100,12 +117,13 @@ class _PageParser(HTMLParser):
             self._badge_buffer += data.strip()
 
 
-def fetch_book_info(url: str) -> dict:
-    result = {"title": "", "author": "", "tags": [], "cover_url": "", "badge": ""}
-    if not url.strip():
-        return result
+def _empty_info() -> dict:
+    return {"title": "", "author": "", "tags": [], "cover_url": "", "badge": ""}
+
+
+def _get_page(url: str) -> str:
     try:
-        html = http.get(url).decode("utf-8", errors="replace")
+        return http.get(url).decode("utf-8", errors="replace")
     except BookGone:
         raise
     except http.HttpError as exc:
@@ -113,8 +131,12 @@ def fetch_book_info(url: str) -> dict:
         raise _http_error(exc) from exc
     except Exception as exc:
         raise ScrapeError(f"Could not reach Royal Road: {exc}") from exc
+
+
+def _parse_info(html_data: str) -> dict:
+    result = _empty_info()
     parser = _PageParser()
-    parser.feed(html)
+    parser.feed(html_data)
     raw_title = parser.title
     raw_title = re.sub(r"\s*\|\s*Royal\s*Road.*$", "", raw_title, flags=re.IGNORECASE).strip()
     result["title"] = raw_title
@@ -202,16 +224,30 @@ class _ChapterParser(HTMLParser):
             self._buf += f"&#{name};"
 
 
-def fetch_chapters(url: str) -> list[Chapter]:
-    try:
-        html_data = http.get(url).decode("utf-8", errors="replace")
-    except BookGone:
-        raise
-    except http.HttpError as exc:
-        _raise_if_gone(exc, url)
-        raise _http_error(exc) from exc
-    except Exception as exc:
-        raise ScrapeError(f"Could not reach Royal Road: {exc}") from exc
+def _parse_chapters(html_data: str) -> list[Chapter]:
     parser = _ChapterParser()
     parser.feed(html_data)
     return parser.chapters
+
+
+def fetch_chapters(url: str) -> list[Chapter]:
+    return _parse_chapters(_get_page(url))
+
+
+def fetch_book_info(url: str) -> dict:
+    if not url.strip():
+        return _empty_info()
+    return _parse_info(_get_page(url))
+
+
+def fetch_book_page(url: str) -> BookPage:
+    """Load a book page once and parse both its metadata and chapter list.
+
+    The fiction page contains both, so calling :func:`fetch_chapters` and
+    :func:`fetch_book_info` separately would send two identical requests in a
+    row — exactly the burst Cloudflare answers with a 403.
+    """
+    if not url.strip():
+        return BookPage([], _empty_info())
+    html_data = _get_page(url)
+    return BookPage(_parse_chapters(html_data), _parse_info(html_data))
