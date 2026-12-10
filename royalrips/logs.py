@@ -48,8 +48,8 @@ def log_operation(msg: str, category: str = "Books") -> None:
     _append(category, msg)
 
 
-def log_error(msg: str) -> None:
-    _append("Errors", msg)
+def log_error(msg: str, *, ts: float | None = None) -> None:
+    _append("Errors", msg, ts=ts)
 
 
 def log_web(msg: str) -> None:
@@ -64,10 +64,10 @@ def log_backup(msg: str) -> None:
     _append("Backup", msg)
 
 
-def _append(kind: str, msg: str) -> None:
+def _append(kind: str, msg: str, *, ts: float | None = None) -> None:
     try:
         paths.LOGS_DIR.mkdir(parents=True, exist_ok=True)
-        now = datetime.now()
+        now = datetime.fromtimestamp(ts) if ts is not None else datetime.now()
         log_path = paths.LOGS_DIR / f"{kind} {now.strftime('%Y-%m-%d')}.log"
         with open(log_path, "a", encoding="utf-8") as f:
             f.write(f"{now.strftime('%H:%M:%S')} - {msg}\n")

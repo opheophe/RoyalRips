@@ -12,7 +12,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 
-from .. import logs
+from .. import http, logs
 from ..epub import fetch_chapter as epub_fetch_chapter, generate_epub
 from ..fetch import FetchJob, FetchResult
 from ..models import Book, Chapter
@@ -83,14 +83,50 @@ class JobRegistry:
         with self._lock:
             return [job.as_dict() for job in self._jobs.values()]
 
+    def _active_unlocked(self) -> Job | None:
+        """Return the job holding the single active slot (``_lock`` held)."""
+        if self._active_fetch is None:
+            return None
+        job = self._jobs.get(self._active_fetch)
+        if job is None:
+            # The record was pruned; do not keep the slot blocked forever.
+            self._active_fetch = None
+            return None
+        return job
+
     def active_fetch(self) -> Job | None:
         with self._lock:
-            if self._active_fetch is None:
-                return None
-            job = self._jobs.get(self._active_fetch)
-            if job is None or job.status != "running":
-                return None
+            return self._active_unlocked()
+
+    def _claim(self, kind: str, total: int) -> Job:
+        """Atomically take the active slot, or refuse if one is already held."""
+        with self._lock:
+            if self._active_unlocked() is not None:
+                raise RuntimeError("A job is already running")
+            job = Job(id=uuid.uuid4().hex, kind=kind, total=total)
+            self._jobs[job.id] = job
+            self._active_fetch = job.id
+            self._prune()
             return job
+
+    def _release(self, job: Job) -> None:
+        """Free the slot for ``job`` only; never clear a newer job's slot."""
+        with self._lock:
+            if self._active_fetch == job.id:
+                self._active_fetch = None
+
+    def _start(self, job: Job, target, args: tuple) -> Job:
+        thread = threading.Thread(target=target, args=args, daemon=True)
+        try:
+            thread.start()
+        except Exception as exc:  # pragma: no cover - defensive
+            with self._lock:
+                job.status = "failed"
+                job.error = f"could not start worker: {exc}"
+                job.finished = time.time()
+            self._release(job)
+            raise RuntimeError("Could not start the job") from exc
+        return job
 
     def _prune(self) -> None:
         """Keep the job dictionary bounded; called with ``_lock`` held."""
@@ -105,9 +141,13 @@ class JobRegistry:
         for job_id, _ in finished[: max(0, len(self._jobs) - MAX_JOBS)]:
             self._jobs.pop(job_id, None)
 
-    def _log(self, job: Job, level: str, message: str) -> None:
+    def _log(self, job: Job, level: str, message: str, *, ts: float | None = None) -> None:
         """Record a line for the notification detail view."""
-        line = {"level": level.upper(), "message": str(message), "ts": time.time()}
+        line = {
+            "level": level.upper(),
+            "message": str(message),
+            "ts": time.time() if ts is None else float(ts),
+        }
         with self._lock:
             job.logs.append(line)
             if len(job.logs) > 200:
@@ -123,34 +163,14 @@ class JobRegistry:
             return True
 
     def start_fetch(self, books: list[Book], delay_ms: int = 0) -> Job:
-        with self._lock:
-            active = self.active_fetch()
-            if active is not None:
-                raise RuntimeError("A fetch is already running")
-            job = Job(id=uuid.uuid4().hex, kind="fetch", total=len(books))
-            self._jobs[job.id] = job
-            self._active_fetch = job.id
-            self._prune()
-        thread = threading.Thread(target=self._run_fetch, args=(job, list(books), delay_ms), daemon=True)
-        thread.start()
-        return job
+        http.configure(delay_ms)
+        job = self._claim("fetch", len(books))
+        return self._start(job, self._run_fetch, (job, list(books), delay_ms))
 
     def start_chapter_fetch(self, book: Book, chapters: list[Chapter], delay_ms: int = 0) -> Job:
-        with self._lock:
-            active = self.active_fetch()
-            if active is not None:
-                raise RuntimeError("A fetch is already running")
-            job = Job(id=uuid.uuid4().hex, kind="chapters", total=len(chapters))
-            self._jobs[job.id] = job
-            self._active_fetch = job.id
-            self._prune()
-        thread = threading.Thread(
-            target=self._run_chapter_fetch,
-            args=(job, book, list(chapters), delay_ms),
-            daemon=True,
-        )
-        thread.start()
-        return job
+        http.configure(delay_ms)
+        job = self._claim("chapters", len(chapters))
+        return self._start(job, self._run_chapter_fetch, (job, book, list(chapters)))
 
     # -- worker ----------------------------------------------------------
 
@@ -158,59 +178,66 @@ class JobRegistry:
         logs.log_operation(f"Fetch started for {len(books)} book(s)", "Books")
         self._log(job, "INFO", f"Started check for {len(books)} book(s)")
         try:
-            worker = FetchJob(
-                self.books,
-                self.chapters,
-                delay_ms,
-                should_cancel=job.cancel.is_set,
-                on_book_update=self._book_updated,
-            )
-            result = worker.run(books, on_progress=lambda p: self._on_progress(job, p))
-        except Exception as exc:  # pragma: no cover - defensive
-            job.status = "failed"
-            job.error = str(exc)
-            job.finished = time.time()
-            logs.log_error(f"fetch failed: {exc}")
-            self._log(job, "ERROR", f"Fetch failed: {exc}")
-            self._publish(job, result=None)
+            try:
+                worker = FetchJob(
+                    self.books,
+                    self.chapters,
+                    delay_ms,
+                    should_cancel=job.cancel.is_set,
+                    on_book_update=self._book_updated,
+                )
+                result = worker.run(books, on_progress=lambda p: self._on_progress(job, p))
+            except Exception as exc:  # pragma: no cover - defensive
+                with self._lock:
+                    job.status = "failed"
+                    job.error = str(exc)
+                    job.finished = time.time()
+                logs.log_error(f"fetch failed: {exc}")
+                self._log(job, "ERROR", f"Fetch failed: {exc}")
+                self._publish(job, result=None)
+                return
+
             with self._lock:
-                self._active_fetch = None
-            return
+                job.finished = time.time()
+                job.status = "cancelled" if job.cancel.is_set() else "done"
+                self.session_fetched |= result.session_fetched
+            job.result = {
+                "books_updated": result.books_updated,
+                "books_deleted": result.books_deleted,
+                "chapters_fetched": result.chapters_fetched,
+                "chapters_failed": result.chapters_failed,
+                "errors": [
+                    {"book": error.book_id, "message": error.message, "ts": error.ts}
+                    for error in result.errors
+                ],
+                "warnings": [
+                    {"book": book_id, "message": message}
+                    for book_id, message in result.warnings
+                ],
+            }
+            for error in result.errors:
+                logs.log_error(f"fetch [{error.book_id}]: {error.message}", ts=error.ts)
+                self._log(job, "ERROR", f"[{error.book_id}] {error.message}", ts=error.ts)
+            for book_id, message in result.warnings:
+                logs.log_operation(f"fetch warning [{book_id}]: {message}", "Books")
+                self._log(job, "WARN", f"[{book_id}] {message}")
+            self._log(
+                job,
+                "INFO",
+                f"Finished: {result.books_updated} book(s) updated, "
+                f"{result.chapters_fetched} chapter(s) fetched, "
+                f"{result.chapters_failed} failed, {result.books_deleted} deleted",
+            )
+            logs.log_operation(
+                f"Fetch finished: {result.chapters_fetched} chapter(s), "
+                f"{result.chapters_failed} failed, {result.books_deleted} deleted",
+                "Books",
+            )
+            self._publish(job, result)
+        finally:
+            self._release(job)
 
-        job.finished = time.time()
-        job.status = "cancelled" if job.cancel.is_set() else "done"
-        job.result = {
-            "books_updated": result.books_updated,
-            "books_deleted": result.books_deleted,
-            "chapters_fetched": result.chapters_fetched,
-            "chapters_failed": result.chapters_failed,
-            "errors": [{"book": book_id, "message": message} for book_id, message in result.errors],
-            "warnings": [{"book": book_id, "message": message} for book_id, message in result.warnings],
-        }
-        with self._lock:
-            self.session_fetched |= result.session_fetched
-            self._active_fetch = None
-        for book_id, message in result.errors:
-            logs.log_error(f"fetch [{book_id}]: {message}")
-            self._log(job, "ERROR", f"[{book_id}] {message}")
-        for book_id, message in result.warnings:
-            logs.log_operation(f"fetch warning [{book_id}]: {message}", "Books")
-            self._log(job, "WARN", f"[{book_id}] {message}")
-        self._log(
-            job,
-            "INFO",
-            f"Finished: {result.books_updated} book(s) updated, "
-            f"{result.chapters_fetched} chapter(s) fetched, "
-            f"{result.chapters_failed} failed, {result.books_deleted} deleted",
-        )
-        logs.log_operation(
-            f"Fetch finished: {result.chapters_fetched} chapter(s), "
-            f"{result.chapters_failed} failed, {result.books_deleted} deleted",
-            "Books",
-        )
-        self._publish(job, result)
-
-    def _run_chapter_fetch(self, job: Job, book: Book, chapters: list[Chapter], delay_ms: int) -> None:
+    def _run_chapter_fetch(self, job: Job, book: Book, chapters: list[Chapter]) -> None:
         logs.log_operation(f"Chapter fetch started for {book.title or book.id}", "Books")
         self._log(job, "INFO", f"Started chapter fetch for {book.title or book.id} ({len(chapters)} chapter(s))")
         fetched = 0
@@ -244,8 +271,6 @@ class JobRegistry:
                     job.detail = "ok"
                     self._log(job, "INFO", f"Fetched chapter: {chapter.name}")
                     logs.log_operation(f"Fetched chapter: {chapter.name}", "Books")
-                if index < len(chapters) - 1 and not job.cancel.is_set():
-                    time.sleep(max(0, delay_ms) / 1000)
 
             stored = self.chapters.get_chapters(book.id)
             for item in stored:
@@ -256,8 +281,9 @@ class JobRegistry:
             generate_epub(book.id, stored, book, self.chapters)
             self.books.update_book(book)
 
-            job.finished = time.time()
-            job.status = "cancelled" if job.cancel.is_set() else "done"
+            with self._lock:
+                job.finished = time.time()
+                job.status = "cancelled" if job.cancel.is_set() else "done"
             job.result = {
                 "chapters_fetched": fetched,
                 "chapters_failed": failed,
@@ -275,9 +301,10 @@ class JobRegistry:
             )
             self._publish_chapter(job, book, fetched, failed, errors)
         except Exception as exc:  # pragma: no cover - defensive
-            job.status = "failed"
-            job.error = str(exc)
-            job.finished = time.time()
+            with self._lock:
+                job.status = "failed"
+                job.error = str(exc)
+                job.finished = time.time()
             logs.log_error(f"chapter fetch {book.id}: {exc}")
             self._log(job, "ERROR", f"Chapter fetch failed: {exc}")
             if self._claim_publish(job):
@@ -289,8 +316,7 @@ class JobRegistry:
                     details=list(job.logs),
                 )
         finally:
-            with self._lock:
-                self._active_fetch = None
+            self._release(job)
 
     def _on_progress(self, job: Job, progress) -> None:
         job.phase = progress.phase

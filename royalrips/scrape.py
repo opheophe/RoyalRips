@@ -40,17 +40,19 @@ def _raise_if_gone(exc: http.HttpError, url: str) -> None:
 
 
 def _http_error(exc: http.HttpError) -> ScrapeError:
+    detail = getattr(exc, "detail", "")
+    suffix = f" [{detail}]" if detail else ""
     if exc.status in (404, 410):
-        return ScrapeError(f"Royal Road returned HTTP {exc.status}", exc.status)
+        return ScrapeError(f"Royal Road returned HTTP {exc.status}{suffix}", exc.status)
     if exc.status == 403:
         return ScrapeError(
             "Royal Road blocked the request (HTTP 403); this is usually Cloudflare bot protection "
-            "or rate limiting",
+            f"or rate limiting{suffix}",
             403,
         )
     if exc.status == 429:
-        return ScrapeError("Royal Road is rate limiting requests (HTTP 429)", 429)
-    return ScrapeError(f"Royal Road returned HTTP {exc.status}", exc.status)
+        return ScrapeError(f"Royal Road is rate limiting requests (HTTP 429){suffix}", 429)
+    return ScrapeError(f"Royal Road returned HTTP {exc.status}{suffix}", exc.status)
 
 
 class _PageParser(HTMLParser):

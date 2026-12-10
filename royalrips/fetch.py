@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Callable
 
+from . import http
 from .epub import fetch_chapter as epub_fetch_chapter, generate_epub
 from .models import Book, Chapter
 from .scrape import BookGone, BookPage, fetch_book_page
@@ -45,12 +46,26 @@ class Progress:
 
 
 @dataclass
+class FetchError:
+    """A failure with the time it actually happened."""
+
+    book_id: str
+    message: str
+    ts: float = field(default_factory=time.time)
+
+    def __iter__(self):
+        # Keeps the historical ``(book_id, message)`` unpacking working.
+        yield self.book_id
+        yield self.message
+
+
+@dataclass
 class FetchResult:
     books_updated: int = 0
     books_deleted: int = 0
     chapters_fetched: int = 0
     chapters_failed: int = 0
-    errors: list[tuple[str, str]] = field(default_factory=list)
+    errors: list[FetchError] = field(default_factory=list)
     warnings: list[tuple[str, str]] = field(default_factory=list)
     session_fetched: set[str] = field(default_factory=set)
 
@@ -58,8 +73,9 @@ class FetchResult:
 class FetchJob:
     """Check books for new chapters, fetch missing chapters, regenerate EPUBs.
 
-    Fetchers and the sleep function are injectable so tests do not touch the
-    network and do not wait.
+    Fetchers are injectable so tests do not touch the network. Pacing lives in
+    :mod:`royalrips.http`, which gates every request (book pages, chapters and
+    images alike) to the configured delay.
     """
 
     def __init__(
@@ -73,7 +89,6 @@ class FetchJob:
         chapter_fetcher: Callable[..., str | None] = epub_fetch_chapter,
         epub_writer: Callable[..., object] = generate_epub,
         on_book_update: Callable[[Book], None] | None = None,
-        sleep: Callable[[float], None] = time.sleep,
     ):
         self.books = books
         self.chapters = chapters
@@ -83,7 +98,9 @@ class FetchJob:
         self.chapter_fetcher = chapter_fetcher
         self.epub_writer = epub_writer
         self.on_book_update = on_book_update
-        self.sleep = sleep
+
+        # Every request this job makes is paced by the shared HTTP gate.
+        http.configure(delay_ms)
 
         self._list_times: list[float] = []
         self._fetch_times: list[float] = []
@@ -122,7 +139,10 @@ class FetchJob:
                 fetched = []
                 list_failed = True
                 result.errors.append(
-                    (book.id, f"chapter list: {exc}; no chapters were checked for this book")
+                    FetchError(
+                        book.id,
+                        f"chapter list: {exc}; no chapters were checked for this book",
+                    )
                 )
             self._list_times.append(time.monotonic() - started)
             if self.should_cancel():
@@ -160,8 +180,6 @@ class FetchJob:
                 eta_seconds=self._eta(len(books) - index - 1, self._list_times),
                 detail=detail,
             )
-            if index < len(books) - 1 and not self.should_cancel():
-                self.sleep(self.delay_ms / 1000)
 
     def _phase_chapters(self, books, result, on_progress):
         book_chapters: dict[str, list[Chapter]] = {}
@@ -183,7 +201,7 @@ class FetchJob:
                 content = self.chapter_fetcher(chapter.url, book.id, chapter.url, self.chapters)
             except Exception as exc:
                 content = None
-                result.errors.append((book.id, f"chapter {chapter.name}: {exc}"))
+                result.errors.append(FetchError(book.id, f"chapter {chapter.name}: {exc}"))
             elapsed = time.monotonic() - started
             self._fetch_times.append(elapsed)
 
@@ -213,8 +231,6 @@ class FetchJob:
                 outcome=outcome,
                 elapsed=elapsed,
             )
-            if index < len(all_to_fetch) - 1 and not self.should_cancel():
-                self.sleep(self.delay_ms / 1000)
 
         return book_chapters, books_with_fetches
 
@@ -232,7 +248,7 @@ class FetchJob:
                     detail = "EPUB skipped"
             except Exception as exc:
                 detail = f"EPUB error: {exc}"
-                result.errors.append((book.id, detail))
+                result.errors.append(FetchError(book.id, detail))
 
             book.modified_at = _now_iso()
             self._save_book(book, result)
@@ -254,7 +270,7 @@ class FetchJob:
         try:
             self.books.update_book(book)
         except RuntimeError as exc:
-            result.errors.append((book.id, f"save book: {exc}"))
+            result.errors.append(FetchError(book.id, f"save book: {exc}"))
 
     def _apply_info(self, book, info, result) -> bool:
         changed = False

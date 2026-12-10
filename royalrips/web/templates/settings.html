@@ -20,6 +20,11 @@
           <input id="set-delay" type="number" min="0" step="100">
         </label>
         <label class="field">
+          <span>Max requests per minute</span>
+          <input id="set-rpm" type="number" min="0" step="1">
+          <p class="hint">0 = automatic (20% under the delay rate).</p>
+        </label>
+        <label class="field">
           <span>Rows per page</span>
           <input id="set-rows" type="number" min="10" max="1000" step="10">
         </label>

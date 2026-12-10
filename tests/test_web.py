@@ -210,6 +210,39 @@ def test_fetch_all_targets_only_active_books(client, monkeypatch):
     assert captured["ids"] == [ids["Active"]]
 
 
+def test_job_registry_allows_only_one_active_job(client, monkeypatch):
+    state = client.app.state.royalrips
+    monkeypatch.setattr(state.jobs, "_start", lambda job, target, args: job)
+
+    first = state.jobs.start_fetch([], 0)
+    with pytest.raises(RuntimeError):
+        state.jobs.start_fetch([], 0)
+    with pytest.raises(RuntimeError):
+        state.jobs.start_chapter_fetch(None, [], 0)
+
+    state.jobs._release(first)
+    second = state.jobs.start_fetch([], 0)
+    assert second.id != first.id
+    state.jobs._release(second)
+
+
+def test_stale_job_cleanup_does_not_free_a_new_job(client, monkeypatch):
+    state = client.app.state.royalrips
+    monkeypatch.setattr(state.jobs, "_start", lambda job, target, args: job)
+
+    old = state.jobs.start_fetch([], 0)
+    state.jobs._release(old)
+    new = state.jobs.start_fetch([], 0)
+
+    # The old worker finishing late must not clear the new job's slot.
+    state.jobs._release(old)
+    assert state.jobs.active_fetch() is new
+    with pytest.raises(RuntimeError):
+        state.jobs.start_fetch([], 0)
+
+    state.jobs._release(new)
+
+
 def test_notifications_api(client):
     state = client.app.state.royalrips
     event = state.notifications.publish("success", "Done", "The task finished.", page="/books")
@@ -275,13 +308,15 @@ def test_settings_and_scheduler_api(client):
     settings = client.get("/api/settings")
     assert settings.status_code == 200
     assert settings.json()["settings"]["delay"] == 2000
+    assert settings.json()["settings"]["requests_per_minute"] == 0
 
     saved = client.put(
         "/api/settings",
-        json={"delay": 500, "rows_per_page": 50, "timezone": "UTC"},
+        json={"delay": 500, "requests_per_minute": 8, "rows_per_page": 50, "timezone": "UTC"},
     )
     assert saved.status_code == 200
     assert saved.json()["settings"]["delay"] == 500
+    assert saved.json()["settings"]["requests_per_minute"] == 8
     assert saved.json()["settings"]["rows_per_page"] == 50
 
     schedules = client.get("/api/schedules").json()

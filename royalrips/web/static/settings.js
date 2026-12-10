@@ -22,6 +22,7 @@ async function loadSettings() {
 function applySettings(data) {
   const settings = data.settings || {};
   qs("#set-delay").value = settings.delay;
+  qs("#set-rpm").value = settings.requests_per_minute;
   qs("#set-rows").value = settings.rows_per_page;
   qs("#set-timezone").value = settings.timezone || "";
   qs("#set-notifications").checked = !!settings.notifications;
@@ -89,6 +90,7 @@ async function saveSettings(event) {
   try {
     const payload = {
       delay: Number(qs("#set-delay").value || 0),
+      requests_per_minute: Number(qs("#set-rpm").value || 0),
       rows_per_page: Number(qs("#set-rows").value || 100),
       timezone: qs("#set-timezone").value.trim(),
       notifications: qs("#set-notifications").checked,

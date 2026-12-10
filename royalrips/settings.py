@@ -23,6 +23,7 @@ DEFAULTS = {
         "preview_zoom": "0",
         "table_font_size": "9",
         "delay": "2000",
+        "requests_per_minute": "0",
         "see_hidden": "true",
         "show_preview": "true",
     },
@@ -81,6 +82,7 @@ def as_dict(config: configparser.ConfigParser) -> dict:
     """Flat, JSON-friendly view used by the Settings page."""
     return {
         "delay": get_int(config, "Window", "delay", 2000),
+        "requests_per_minute": get_int(config, "Window", "requests_per_minute", 0),
         "see_hidden": get_bool(config, "Window", "see_hidden", True),
         "show_preview": get_bool(config, "Window", "show_preview", True),
         "backup_keep": get_int(config, "Backup", "keep", 3),
@@ -101,6 +103,12 @@ def apply_dict(config: configparser.ConfigParser, values: dict) -> None:
 
     if "delay" in values:
         put("Window", "delay", str(max(0, int(values["delay"]))))
+    if "requests_per_minute" in values:
+        put(
+            "Window",
+            "requests_per_minute",
+            str(max(0, int(values["requests_per_minute"]))),
+        )
     if "see_hidden" in values:
         put("Window", "see_hidden", "true" if values["see_hidden"] else "false")
     if "show_preview" in values:

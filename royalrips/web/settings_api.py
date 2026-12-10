@@ -11,7 +11,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 
-from .. import logs
+from .. import http, logs
 from ..backup import create_backup, last_backup_date
 from ..settings import apply_dict, as_dict, get_int, load_settings, save_settings
 from .auth import require_login
@@ -90,6 +90,12 @@ async def update_settings(request: Request, user: str = Depends(require_login)):
     except (TypeError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     save_settings(settings, state.config.settings_file)
+
+    saved = as_dict(settings)
+    http.configure(
+        saved["delay"],
+        max_per_minute=saved["requests_per_minute"],
+    )
 
     if payload.get("timezone"):
         state.config.set_timezone(str(payload["timezone"]))
@@ -228,6 +234,11 @@ async def import_backup(
 
     # Apply the imported configuration and schedules to the running process.
     state.config._load()
+    settings = load_settings(state.config.settings_file)
+    http.configure(
+        get_int(settings, "Window", "delay", 2000),
+        max_per_minute=get_int(settings, "Window", "requests_per_minute", 0),
+    )
     state.scheduler.reload()
     try:
         state.scheduler.set_timezone(state.config.timezone)

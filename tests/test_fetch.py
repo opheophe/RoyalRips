@@ -1,5 +1,6 @@
 import pytest
 
+from royalrips import http
 from royalrips.fetch import FetchJob
 from royalrips.models import Book, Chapter
 from royalrips.scrape import BookGone, BookPage
@@ -21,7 +22,6 @@ def make_job(store, **kwargs):
         "page_fetcher": lambda url: BookPage([], {}),
         "chapter_fetcher": lambda url, book_id, chapter_url, cm: None,
         "epub_writer": lambda *args: "fake.epub",
-        "sleep": lambda _seconds: None,
     }
     defaults.update(kwargs)
     return FetchJob(books, chapters, 0, **defaults)
@@ -139,29 +139,34 @@ def test_cancel_mid_fetch_saves_what_was_fetched(store):
     assert books.get_book("b1").chapters_fetched == 1
 
 
-def test_sleeps_between_items_but_not_after_last(store):
+def test_job_paces_requests_through_the_shared_gate(store, monkeypatch):
     books, chapters = store
-    b1 = Book(url="u1", id="b1")
-    b2 = Book(url="u2", id="b2")
-    books.add_book(b1)
-    books.add_book(b2)
-    chapters.save_chapters("b1", [chapter("a", "u1"), chapter("b", "u2")])
+    configured = []
+    monkeypatch.setattr(http, "configure", lambda delay_ms: configured.append(delay_ms))
 
-    sleeps = []
-    job = FetchJob(
-        books,
-        chapters,
-        500,
-        page_fetcher=lambda url: BookPage([], {}),
-        chapter_fetcher=lambda *args: None,
-        epub_writer=lambda *args: None,
-        sleep=sleeps.append,
-    )
+    FetchJob(books, chapters, 2500)
 
-    job.run([b1, b2])
+    assert configured == [2500]
 
-    # 1 gap between the two books, 1 gap between the two chapter attempts.
-    assert sleeps == [0.5, 0.5]
+
+def test_list_and_chapter_errors_keep_their_real_timestamp(store):
+    books, chapters = store
+    book = Book(url="u", id="b1")
+    books.add_book(book)
+    chapters.save_chapters("b1", [chapter("a", "u1")])
+
+    def blocked(url):
+        raise RuntimeError("blocked")
+
+    def no_chapter(*args):
+        raise RuntimeError("blocked")
+
+    job = make_job(store, page_fetcher=blocked, chapter_fetcher=no_chapter)
+    result = job.run([book])
+
+    assert len(result.errors) == 2
+    assert all(error.ts > 0 for error in result.errors)
+    assert result.errors[0].book_id == "b1"
 
 
 def test_epub_error_isolated_to_that_book(store):

@@ -155,7 +155,11 @@ def fetch_chapter(
     try:
         raw = http.get(url, timeout=15).decode("utf-8", errors="replace")
     except http.HttpError as exc:
-        raise ScrapeError(f"Royal Road returned HTTP {exc.status}", exc.status) from exc
+        detail = getattr(exc, "detail", "")
+        suffix = f" ({detail})" if detail else ""
+        raise ScrapeError(
+            f"Royal Road returned HTTP {exc.status}{suffix}", exc.status
+        ) from exc
     except Exception as exc:
         raise ScrapeError(f"Could not reach Royal Road: {exc}") from exc
     content = _extract_chapter_content(raw)

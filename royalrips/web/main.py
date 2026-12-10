@@ -11,7 +11,8 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from .. import logs, paths
+from .. import http, logs, paths
+from ..settings import get_int, load_settings
 from ..storage import BooksManager, ChaptersManager
 from . import auth
 from .about import router as about_router
@@ -74,6 +75,12 @@ def create_app(config: WebConfig | None = None) -> FastAPI:
         notifications=notifications,
         jobs=jobs,
         scheduler=scheduler,
+    )
+
+    settings = load_settings(config.settings_file)
+    http.configure(
+        get_int(settings, "Window", "delay", 2000),
+        max_per_minute=get_int(settings, "Window", "requests_per_minute", 0),
     )
 
     @asynccontextmanager
