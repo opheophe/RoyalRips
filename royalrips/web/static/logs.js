@@ -92,8 +92,8 @@ async function deleteCurrent() {
   );
   if (!ok) return;
   try {
-    await requestJSON("/api/logs/" + encodeURIComponent(name), { method: "DELETE" });
-    toast("success", "Log deleted", name);
+    const data = await requestJSON("/api/logs/" + encodeURIComponent(name), { method: "DELETE" });
+    showEvent(data, "success", "Log deleted", name);
     logsState.current = "";
     await loadLogs(false);
   } catch (err) {

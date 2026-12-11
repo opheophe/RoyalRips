@@ -57,7 +57,10 @@ async function requestJSON(url, opts) {
   }
   if (!resp.ok) {
     const message = data.detail || data.error || "HTTP " + resp.status;
-    throw new Error(typeof message === "string" ? message : JSON.stringify(message));
+    const error = new Error(typeof message === "string" ? message : JSON.stringify(message));
+    error.status = resp.status;
+    error.data = data;
+    throw error;
   }
   return data;
 }
@@ -180,12 +183,23 @@ function debounceInput(id, fn, wait) {
   node.addEventListener("input", debounce(fn, wait));
 }
 
-function toast(kind, title, message) {
+function toast(kind, title, message, details) {
   if (typeof jfNotify === "function") {
-    jfNotify({ kind: kind, title: title, message: message });
+    jfNotify({ kind: kind, title: title, message: message, details: details });
   } else if (window.console) {
     console.log(kind + ": " + title + (message ? " — " + message : ""));
   }
+}
+
+// Show the server-published event (with its Details lines) when an endpoint
+// returns one, falling back to a local toast for older responses.
+function showEvent(data, kind, title, message) {
+  const event = data && data.notification;
+  if (event && window.jfNotifications && typeof window.jfNotifications.event === "function") {
+    window.jfNotifications.event(event);
+    return;
+  }
+  toast(kind, title, message);
 }
 
 // Click-to-sort helpers shared by the Books and Chapters tables.

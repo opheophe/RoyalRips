@@ -120,6 +120,19 @@ function jfNotify(options) {
   const key = opts.key || (id !== null ? "id:" + id : null);
   if (key && jfNotifState.toastKeys.has(key)) return jfNotifState.toastKeys.get(key);
 
+  // A notification must never open to an empty Details view. Server events
+  // carry their own lines; a local toast falls back to its message/title.
+  let details = Array.isArray(opts.details)
+    ? opts.details.filter((line) => line && line.message)
+    : [];
+  if (!details.length && (opts.message || opts.title)) {
+    details = [{
+      level: kind === "error" ? "ERROR" : "INFO",
+      message: String(opts.message || opts.title),
+      ts: opts.ts || Date.now() / 1000,
+    }];
+  }
+
   const sticky = opts.sticky === undefined ? kind === "error" : !!opts.sticky;
   const timeout = sticky
     ? 0
@@ -204,7 +217,7 @@ function jfNotify(options) {
   const openDetails = (event) => {
     if (event) event.stopPropagation();
     dismiss();
-    jfNotifOpenDetail(Object.assign({}, opts, { id: id }));
+    jfNotifOpenDetail(Object.assign({}, opts, { id: id, details: details }));
   };
   body.classList.add("jf-toast-open");
   body.tabIndex = 0;
@@ -247,6 +260,7 @@ function jfNotifyEvent(event) {
     url: event.url,
     link_label: event.link_label,
     ts: event.ts,
+    details: event.details,
     detail_count: event.detail_count,
     warning_count: event.warning_count,
     error_count: event.error_count,
@@ -367,7 +381,14 @@ function jfNotifRenderDetail(event) {
     message.hidden = !event.message;
   }
 
-  const details = Array.isArray(event.details) ? event.details : [];
+  let details = Array.isArray(event.details) ? event.details : [];
+  if (!details.length && (event.message || event.title)) {
+    details = [{
+      level: kind === "error" ? "ERROR" : "INFO",
+      message: String(event.message || event.title),
+      ts: event.ts || Date.now() / 1000,
+    }];
+  }
   const section = document.getElementById("notif-detail-section");
   const log = document.getElementById("notif-detail-log");
   const countEl = document.getElementById("notif-detail-count");
@@ -628,6 +649,7 @@ async function jfNotifInit() {
 window.jfNotify = jfNotify;
 window.jfNotifications = {
   notify: jfNotify,
+  event: jfNotifyEvent,
   checkNow: jfNotifCheck,
   refresh: () => jfNotifFetchHistory(false),
   open: () => jfNotifSetPanel(true),

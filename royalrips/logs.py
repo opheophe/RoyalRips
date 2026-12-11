@@ -13,7 +13,7 @@ from pathlib import Path
 
 from . import paths
 
-CATEGORIES = ("Books", "Scheduler", "Backup", "Web", "Errors")
+CATEGORIES = ("Books", "Scheduler", "Backup", "Web", "Events", "Errors")
 CRASH_GROUP = "Crash"
 _MAX_READ = 4 * 1024 * 1024
 
@@ -95,6 +95,7 @@ def _groups() -> dict[str, list[str]]:
         "Scheduler": ["Scheduler *.log"],
         "Backup": ["Backup *.log"],
         "Web": ["Web *.log"],
+        "Events": ["Events *.log"],
         "Errors": ["Errors *.log"],
         CRASH_GROUP: ["crash_*.txt"],
     }

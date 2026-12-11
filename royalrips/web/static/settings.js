@@ -162,7 +162,7 @@ async function createBackup() {
   setBusy(button, true, "Backing up…");
   try {
     const data = await sendJSON("/api/settings/backup", "POST", {});
-    toast("success", "Backup created", data.name);
+    showEvent(data, "success", "Backup created", data.name);
     renderBackups(data.backups || []);
     await loadSettings();
   } catch (err) {
@@ -181,7 +181,7 @@ async function deleteBackup(name) {
   if (!ok) return;
   try {
     const data = await requestJSON("/api/settings/backup/" + encodeURIComponent(name), { method: "DELETE" });
-    toast("success", "Backup deleted", name);
+    showEvent(data, "success", "Backup deleted", name);
     renderBackups(data.backups || []);
     await loadSettings();
   } catch (err) {
@@ -208,7 +208,7 @@ async function importBackup() {
     const form = new FormData();
     form.append("file", file);
     const data = await requestJSON("/api/settings/import", { method: "POST", body: form });
-    toast("success", "Backup imported", data.name + " restored " + data.imported + " files.");
+    showEvent(data, "success", "Backup imported", data.name + " restored " + data.imported + " files.");
     await loadSettings();
   } catch (err) {
     showError(err);

@@ -427,6 +427,78 @@ def test_logs_api(client):
     assert client.get(f"/api/logs/{name}").status_code == 404
 
 
+def test_deleting_a_book_records_notification_details_and_log(client):
+    created = client.post(
+        "/api/books",
+        json={
+            "url": "https://www.royalroad.com/fiction/99/necromancy",
+            "title": "A Farm Girl's Guide to Necromancy",
+            "author": "Author",
+            "fetch_info": False,
+        },
+    )
+    book = created.json()["book"]
+
+    deleted = client.delete(f"/api/books/{book['id']}")
+    assert deleted.status_code == 200
+    event = deleted.json()["notification"]
+    assert event["title"] == "Book deleted"
+    assert event["message"] == "A Farm Girl's Guide to Necromancy"
+    assert event["details"]
+    assert any("A Farm Girl's Guide to Necromancy" in line["message"] for line in event["details"])
+    assert any("chapter record" in line["message"] for line in event["details"])
+
+    groups = client.get("/api/logs").json()["groups"]
+    name = groups["Books"][0]["name"]
+    content = client.get(f"/api/logs/{name}").json()["content"]
+    assert "Book deleted: Deleted A Farm Girl's Guide to Necromancy" in content
+    assert "Events" in groups
+    audit = groups["Events"][0]["name"]
+    audit_content = client.get(f"/api/logs/{audit}").json()["content"]
+    assert "Book deleted: Deleted A Farm Girl's Guide to Necromancy" in audit_content
+
+
+def test_deleting_chapters_records_notification_details(client):
+    from royalrips.models import Chapter
+
+    created = client.post(
+        "/api/books",
+        json={
+            "url": "https://www.royalroad.com/fiction/100/chapters",
+            "title": "Chapter Book",
+            "author": "Author",
+            "fetch_info": False,
+        },
+    )
+    book = created.json()["book"]
+    state = client.app.state.royalrips
+    state.chapters.save_chapters(
+        book["id"],
+        [
+            Chapter(name="Chapter One", date="", url="https://example.com/1"),
+            Chapter(name="Chapter Two", date="", url="https://example.com/2"),
+        ],
+    )
+
+    deleted = client.request(
+        "DELETE",
+        f"/api/books/{book['id']}/chapters",
+        json={"urls": ["https://example.com/1"]},
+    )
+    assert deleted.status_code == 200
+    event = deleted.json()["notification"]
+    assert event["title"] == "Chapters deleted"
+    assert any("Chapter One" in line["message"] for line in event["details"])
+    assert any("HTML files were removed" in line["message"] for line in event["details"])
+
+
+def test_notification_without_details_gets_a_fallback_line(client):
+    state = client.app.state.royalrips
+    event = state.notifications.publish("success", "Book deleted", "A Farm Girl's Guide to Necromancy")
+    assert len(event["details"]) == 1
+    assert event["details"][0]["message"] == "A Farm Girl's Guide to Necromancy"
+
+
 def test_healthz(client):
     response = client.get("/healthz")
     assert response.status_code == 200

@@ -126,6 +126,17 @@ class NotificationStore:
                 )
                 if len(event["details"]) >= MAX_DETAIL_LINES:
                     break
+            if not event["details"]:
+                # Every event must have at least one line in its Details view.
+                fallback = clean_message or clean_title
+                if fallback:
+                    event["details"].append(
+                        {
+                            "level": "ERROR" if clean_kind == "error" else "INFO",
+                            "message": fallback,
+                            "ts": now,
+                        }
+                    )
             self._events.append(event)
             self._prune()
             self._save()

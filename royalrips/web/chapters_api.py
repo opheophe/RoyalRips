@@ -15,6 +15,7 @@ from ..epub import fetch_chapter as epub_fetch_chapter, generate_epub
 from ..models import Chapter
 from ..preview import format_preview
 from ..scrape import BookGone, ScrapeError, fetch_chapters
+from . import events
 from .auth import require_login
 from .deps import book_json, find_book, request_delay
 from .reader import sanitize
@@ -78,7 +79,26 @@ async def fetch_list(book_id: str, request: Request, user: str = Depends(require
         book.badge = "Deleted"
         book.status = "Inactive"
         state.books.update_book(book)
-        raise HTTPException(status_code=410, detail="Royal Road returned 404; the book is marked Deleted")
+        event = events.record(
+            state,
+            "warning",
+            "Book deleted",
+            f"Royal Road returned 404 for {book.title or book.url}.",
+            page="/books",
+            details=[
+                f"Royal Road returned 404 for {book.title or book.url} ({book.id}).",
+                "The book was marked Deleted and set to Inactive; local files were kept.",
+            ],
+        )
+        return JSONResponse(
+            {
+                "ok": False,
+                "deleted": True,
+                "detail": "Royal Road returned 404; the book is marked Deleted",
+                "notification": event,
+            },
+            status_code=410,
+        )
     except ScrapeError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
     if fetched:
@@ -88,6 +108,18 @@ async def fetch_list(book_id: str, request: Request, user: str = Depends(require
 
     update_last_server_update(book, stored)
     _refresh_book(state, book, stored)
+    events.record(
+        state,
+        "success",
+        "Chapter list refreshed",
+        book.title or book.id,
+        page=f"/chapters?book={book.id}",
+        details=[
+            f"Read {len(fetched)} chapter(s) from Royal Road.",
+            f"The book now has {len(stored)} chapter record(s).",
+        ],
+        notify=False,
+    )
     return JSONResponse({"ok": True, "book": book_json(state, book, include_chapters=True)})
 
 
@@ -119,6 +151,18 @@ async def hide_chapters(book_id: str, request: Request, user: str = Depends(requ
         state.chapters.set_hidden(book.id, urls, hidden=hidden)
     stored = _stored(state, book.id)
     _refresh_book(state, book, stored, epub=True)
+    events.record(
+        state,
+        "success",
+        "Chapters hidden" if hidden else "Chapters visible",
+        book.title or book.id,
+        page=f"/chapters?book={book.id}",
+        details=[
+            f"{'Hid' if hidden else 'Showed'} {len(urls)} chapter(s) for {book.title or book.id}.",
+            "The EPUB was rebuilt.",
+        ],
+        notify=False,
+    )
     return JSONResponse({"ok": True, "book": book_json(state, book, include_chapters=True)})
 
 
@@ -134,6 +178,18 @@ async def tag_chapters(book_id: str, request: Request, user: str = Depends(requi
         if chapter.url in urls:
             chapter.tag = tag
     state.chapters.save_chapters(book.id, stored)
+    events.record(
+        state,
+        "success",
+        "Tag applied" if tag else "Tag cleared",
+        book.title or book.id,
+        page=f"/chapters?book={book.id}",
+        details=[
+            f"{'Tagged' if tag else 'Cleared the tag for'} {len(urls)} chapter(s) for {book.title or book.id}.",
+            f"Tag: {tag}" if tag else "No tag remains on the selected chapters.",
+        ],
+        notify=False,
+    )
     return JSONResponse({"ok": True, "book": book_json(state, book, include_chapters=True)})
 
 
@@ -147,13 +203,26 @@ async def rename_chapter(book_id: str, request: Request, user: str = Depends(req
     if not name:
         raise HTTPException(status_code=400, detail="A chapter name is required")
     stored = _stored(state, book.id)
+    old_name = ""
     for chapter in stored:
         if chapter.url == url:
+            old_name = chapter.name
             chapter.name = name
             break
     else:
         raise HTTPException(status_code=404, detail="Chapter not found")
     state.chapters.save_chapters(book.id, stored)
+    events.record(
+        state,
+        "success",
+        "Chapter renamed",
+        name,
+        page=f"/chapters?book={book.id}",
+        details=[
+            f"Renamed {old_name or 'chapter'} to {name} in {book.title or book.id}.",
+        ],
+        notify=False,
+    )
     return JSONResponse({"ok": True, "book": book_json(state, book, include_chapters=True)})
 
 
@@ -169,6 +238,15 @@ async def reorder_chapters(book_id: str, request: Request, user: str = Depends(r
     ordered.extend(ch for ch in stored if ch.url not in set(urls))
     state.chapters.save_chapters(book.id, ordered)
     _refresh_book(state, book, ordered, epub=True)
+    events.record(
+        state,
+        "success",
+        "Chapters reordered",
+        book.title or book.id,
+        page=f"/chapters?book={book.id}",
+        details=[f"Reordered {len(urls)} chapter(s) in {book.title or book.id} and rebuilt the EPUB."],
+        notify=False,
+    )
     return JSONResponse({"ok": True, "book": book_json(state, book, include_chapters=True)})
 
 
@@ -181,12 +259,29 @@ async def delete_chapters(book_id: str, request: Request, user: str = Depends(re
     if not urls:
         raise HTTPException(status_code=400, detail="No chapters selected")
     stored = _stored(state, book.id)
+    deleting = [ch for ch in stored if ch.url in urls]
+    names = [ch.name or ch.url for ch in deleting]
     remaining = [ch for ch in stored if ch.url not in urls]
     for url in urls:
         state.chapters.delete_chapter_html(book.id, url)
     state.chapters.save_chapters(book.id, remaining)
     _refresh_book(state, book, remaining, epub=True)
-    return JSONResponse({"ok": True, "book": book_json(state, book, include_chapters=True)})
+    event = events.record(
+        state,
+        "success",
+        "Chapters deleted",
+        book.title or book.id,
+        page=f"/chapters?book={book.id}",
+        details=[
+            f"Deleted {len(deleting)} chapter(s) from {book.title or book.id}:",
+            *names[:20],
+            *(["…and {} more.".format(len(names) - 20)] if len(names) > 20 else []),
+            "Their HTML files were removed and the EPUB was rebuilt.",
+        ],
+    )
+    return JSONResponse(
+        {"ok": True, "book": book_json(state, book, include_chapters=True), "notification": event}
+    )
 
 
 @router.get("/chapters/preview")
@@ -264,6 +359,15 @@ async def accept_refetch(book_id: str, request: Request, user: str = Depends(req
     chapter.fetched = True
     state.chapters.save_chapters(book.id, stored)
     _refresh_book(state, book, stored, epub=True)
+    events.record(
+        state,
+        "success",
+        "Chapter replaced",
+        chapter.name or chapter.url,
+        page=f"/chapters?book={book.id}",
+        details=[f"Replaced {chapter.name or chapter.url} with the new fetch and rebuilt the EPUB."],
+        notify=False,
+    )
     return JSONResponse({"ok": True, "book": book_json(state, book, include_chapters=True)})
 
 
@@ -304,6 +408,15 @@ async def save_chapter_content(book_id: str, request: Request, user: str = Depen
     chapter.fetched = True
     state.chapters.save_chapters(book.id, stored)
     _refresh_book(state, book, stored, epub=True)
+    events.record(
+        state,
+        "success",
+        "Chapter saved",
+        chapter.name or chapter.url,
+        page=f"/chapters?book={book.id}",
+        details=[f"Saved edited content for {chapter.name or chapter.url} and rebuilt the EPUB."],
+        notify=False,
+    )
     return JSONResponse({"ok": True, "book": book_json(state, book, include_chapters=True)})
 
 

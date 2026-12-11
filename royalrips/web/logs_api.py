@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 
 from .. import logs
 from .auth import require_login
+from .state import get_state
 
 router = APIRouter(prefix="/api/logs", tags=["logs"])
 
@@ -33,7 +34,19 @@ async def download_log(name: str, user: str = Depends(require_login)):
 
 
 @router.delete("/{name}")
-async def delete_log(name: str, user: str = Depends(require_login)):
+async def delete_log(name: str, request: Request, user: str = Depends(require_login)):
     if not logs.delete_log(name):
         raise HTTPException(status_code=404, detail="Log not found")
-    return JSONResponse({"ok": True})
+    state = get_state(request)
+    # Do not write the deletion back into the file that was just removed.
+    category = "Web" if name.startswith("Events ") else "Events"
+    details = [f"Deleted log file {name}."]
+    logs.log_operation(f"Log deleted: {details[0]}", category)
+    event = state.notifications.publish(
+        "success",
+        "Log deleted",
+        name,
+        page="/logs",
+        details=details,
+    )
+    return JSONResponse({"ok": True, "notification": event})

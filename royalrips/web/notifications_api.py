@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from .auth import require_login
+from . import events
 from .state import get_state
 
 router = APIRouter(prefix="/api/notifications", tags=["notifications"])
@@ -34,6 +35,16 @@ async def list_notifications(
 async def clear_notifications(request: Request, user: str = Depends(require_login)):
     state = get_state(request)
     state.notifications.clear()
+    events.record(
+        state,
+        "info",
+        "Notifications cleared",
+        "",
+        page="/",
+        category="Web",
+        details=["Cleared the notification history."],
+        notify=False,
+    )
     return JSONResponse({"ok": True})
 
 

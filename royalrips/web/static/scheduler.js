@@ -244,8 +244,8 @@ async function deleteSchedule(job) {
   );
   if (!ok) return;
   try {
-    await requestJSON("/api/schedules/" + encodeURIComponent(job.id), { method: "DELETE" });
-    toast("success", "Schedule deleted", job.label);
+    const data = await requestJSON("/api/schedules/" + encodeURIComponent(job.id), { method: "DELETE" });
+    showEvent(data, "success", "Schedule deleted", job.label);
     await loadSchedules();
   } catch (err) {
     showError(err);

@@ -558,7 +558,10 @@ async function refreshList() {
     toast("success", "Chapter list refreshed", chaptersState.book ? chaptersState.book.title : "");
     await loadBook(chaptersState.bookId);
   } catch (err) {
-    if (/410/.test(String(err.message))) {
+    if (err.status === 410 && err.data && err.data.notification) {
+      showEvent(err.data, "warning", "Book deleted", "Royal Road returned 404. The book is marked Deleted.");
+      await loadBook(chaptersState.bookId);
+    } else if (/410/.test(String(err.message))) {
       toast("warning", "Book deleted", "Royal Road returned 404. The book is marked Deleted.");
     } else {
       showError(err);
@@ -658,12 +661,12 @@ async function deleteSelected() {
   );
   if (!ok) return;
   try {
-    await requestJSON("/api/books/" + encodeURIComponent(chaptersState.bookId) + "/chapters", {
+    const data = await requestJSON("/api/books/" + encodeURIComponent(chaptersState.bookId) + "/chapters", {
       method: "DELETE",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ urls: urls }),
     });
-    toast("success", "Chapters deleted", urls.length + " removed.");
+    showEvent(data, "success", "Chapters deleted", urls.length + " removed.");
     await loadBook(chaptersState.bookId);
   } catch (err) {
     showError(err);

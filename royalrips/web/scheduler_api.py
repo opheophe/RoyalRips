@@ -61,9 +61,20 @@ async def update_schedule(job_id: str, request: Request, user: str = Depends(req
 @router.delete("/{job_id}")
 async def delete_schedule(job_id: str, request: Request, user: str = Depends(require_login)):
     state = get_state(request)
+    label = next(
+        (str(item.get("label") or item.get("id") or job_id) for item in state.scheduler.list() if str(item.get("id")) == job_id),
+        job_id,
+    )
     if not state.scheduler.delete(job_id):
         raise HTTPException(status_code=404, detail="Schedule not found")
-    return JSONResponse({"ok": True, **_payload(request)})
+    event = state.notifications.publish(
+        "success",
+        "Schedule deleted",
+        label,
+        page="/scheduler",
+        details=[f"Deleted schedule {label}."],
+    )
+    return JSONResponse({"ok": True, **_payload(request), "notification": event})
 
 
 @router.post("/{job_id}/run")

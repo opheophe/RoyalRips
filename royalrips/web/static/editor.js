@@ -539,7 +539,7 @@ async function saveFile() {
   const html = qs("#editor-text").value;
   setBusy(button, true, "Saving…");
   try {
-    await requestJSON("/api/editor/file", {
+    const data = await requestJSON("/api/editor/file", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -550,7 +550,7 @@ async function saveFile() {
     });
     editorState.original = html;
     setDirty(false);
-    toast("success", "Chapter saved", editorState.filename + " saved and the EPUB rebuilt.");
+    showEvent(data, "success", "Chapter saved", editorState.filename + " saved and the EPUB rebuilt.");
     await loadFiles(editorState.bookId, false);
   } catch (err) {
     showError(err);

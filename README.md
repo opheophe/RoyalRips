@@ -29,7 +29,7 @@ TLS handshake; plain `urllib`/`httpx` requests get a "Just a moment…" challeng
   the rendered pane and use the formatting toolbar for bold, italic, headings,
   paragraphs, quotes and links. Switch to a source-only or preview-only view at
   any time. Saving writes the file and rebuilds the EPUB.
-- **Logs** — per-area logs (Books, Scheduler, Backup, Web, Errors and crashes).
+- **Logs** — per-area logs (Books, Scheduler, Backup, Web, Events, Errors and crashes).
   The list and the open file refresh when the tab is opened; there is no live
   tail.
 - **Scheduler** — automatic "check and fetch", single-book fetch, backup and

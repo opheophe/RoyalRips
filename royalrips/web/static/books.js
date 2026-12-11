@@ -659,6 +659,11 @@ async function refreshInfo(book) {
     toast("success", "Book info updated", data.book.title || book.title);
     await loadBooks();
   } catch (err) {
+    if (err.status === 410 && err.data && err.data.notification) {
+      showEvent(err.data, "warning", "Book deleted", "Royal Road returned 404. The book is marked Deleted.");
+      await loadBooks();
+      return;
+    }
     if (/410/.test(String(err.message))) {
       toast("warning", "Book deleted", "Royal Road returned 404. The book is marked Deleted.");
       await loadBooks();
@@ -715,8 +720,8 @@ async function deleteBook(book) {
   );
   if (!ok) return;
   try {
-    await requestJSON("/api/books/" + encodeURIComponent(book.id), { method: "DELETE" });
-    toast("success", "Book deleted", book.title || book.url);
+    const data = await requestJSON("/api/books/" + encodeURIComponent(book.id), { method: "DELETE" });
+    showEvent(data, "success", "Book deleted", book.title || book.url);
     booksState.selectedId = null;
     await loadBooks();
   } catch (err) {

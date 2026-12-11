@@ -175,6 +175,11 @@ function promptDialog(title, label, value, options) {
 }
 
 function showError(err) {
+  if (err && err.data && err.data.notification && window.jfNotifications &&
+      typeof window.jfNotifications.event === "function") {
+    window.jfNotifications.event(err.data.notification);
+    return;
+  }
   const message = err && err.message ? err.message : String(err || "Something went wrong");
   toast("error", "Something went wrong", message);
 }

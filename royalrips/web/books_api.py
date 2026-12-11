@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from ..epub import generate_epub
 from ..models import BADGES, NEXT_STATUS, STATUSES, Book, Chapter
 from ..scrape import BookGone, ScrapeError, fetch_book_info, fetch_cover_image
+from . import events
 from .auth import require_login
 from .deps import book_json, clean_tags, find_book, request_delay
 from .state import get_state
@@ -133,6 +134,23 @@ async def add_book(request: Request, user: str = Depends(require_login)):
             book.has_cover = True
 
     state.books.add_book(book)
+    events.record(
+        state,
+        "warning" if warning else "success",
+        "Book added",
+        title or url,
+        page="/books",
+        details=[
+            f"Added {title or '(untitled)'} by {author or 'unknown author'} ({book.id}).",
+            warning
+            or (
+                "Book information and cover fetched."
+                if payload.get("fetch_info", True)
+                else "No Royal Road lookup was requested."
+            ),
+        ],
+        notify=False,
+    )
     return JSONResponse(
         {"ok": True, "book": book_json(state, book), "warning": warning},
         status_code=201,
@@ -159,15 +177,42 @@ async def update_book(book_id: str, request: Request, user: str = Depends(requir
         book.badge = _badge(str(payload["badge"]))
 
     state.books.update_book(book)
+    changed = [name for name in ("url", "title", "author", "tags", "status", "badge") if name in payload]
+    events.record(
+        state,
+        "success",
+        "Book saved",
+        book.title or book.id,
+        page=f"/books?book={book.id}",
+        details=[
+            f"Saved {book.title or '(untitled)'} ({book.id}).",
+            "Updated " + ", ".join(changed) + "." if changed else "No fields were changed.",
+        ],
+        notify=False,
+    )
     return JSONResponse({"ok": True, "book": book_json(state, book)})
 
 
 @router.delete("/books/{book_id}")
 async def delete_book(book_id: str, request: Request, user: str = Depends(require_login)):
     state = get_state(request)
-    find_book(state, book_id)
+    book = find_book(state, book_id)
+    stored = state.chapters.get_chapters(book.id)
+    title = book.title or book.url
     state.books.delete_book(book_id, remove_files=True)
-    return JSONResponse({"ok": True})
+    event = events.record(
+        state,
+        "success",
+        "Book deleted",
+        title,
+        page="/books",
+        details=[
+            f"Deleted {title} from the library ({book.id}).",
+            f"Removed {len(stored)} chapter record(s) and the book folder "
+            "(chapter files, images and EPUBs).",
+        ],
+    )
+    return JSONResponse({"ok": True, "notification": event})
 
 
 @router.post("/books/{book_id}/clone")
@@ -213,6 +258,18 @@ async def clone_book(book_id: str, request: Request, user: str = Depends(require
     if cover.exists():
         shutil.copy2(cover, dst_dir / "cover.jpg")
 
+    events.record(
+        state,
+        "success",
+        "Book cloned",
+        dst.title or dst.id,
+        page=f"/books?book={dst.id}",
+        details=[
+            f"Cloned {src.title or src.id} to {dst.title or dst.id} ({dst.id}).",
+            f"Copied {len(copies)} chapter record(s) and the chapter, image and cover files.",
+        ],
+        notify=False,
+    )
     return JSONResponse({"ok": True, "book": book_json(state, dst)}, status_code=201)
 
 
@@ -227,6 +284,15 @@ async def cycle_status(book_id: str, request: Request, user: str = Depends(requi
     else:
         book.status = NEXT_STATUS.get(book.status, "Active")
     state.books.update_book(book)
+    events.record(
+        state,
+        "success",
+        "Status changed",
+        f"{book.title or book.id} is now {book.status}.",
+        page="/books",
+        details=[f"{book.title or book.id} ({book.id}) is now {book.status}."],
+        notify=False,
+    )
     return JSONResponse({"ok": True, "book": book_json(state, book)})
 
 
@@ -240,8 +306,19 @@ async def refresh_info(book_id: str, request: Request, user: str = Depends(requi
         book.badge = "Deleted"
         book.status = "Inactive"
         state.books.update_book(book)
+        event = events.record(
+            state,
+            "warning",
+            "Book deleted",
+            f"Royal Road returned 404 for {book.title or book.url}.",
+            page="/books",
+            details=[
+                f"Royal Road returned 404 for {book.title or book.url} ({book.id}).",
+                "The book was marked Deleted and set to Inactive; local files were kept.",
+            ],
+        )
         return JSONResponse(
-            {"ok": False, "deleted": True, "book": book_json(state, book)},
+            {"ok": False, "deleted": True, "book": book_json(state, book), "notification": event},
             status_code=410,
         )
     except ScrapeError as exc:
@@ -260,6 +337,15 @@ async def refresh_info(book_id: str, request: Request, user: str = Depends(requi
             state.books.save_cover(book.id, data)
             book.has_cover = True
     state.books.update_book(book)
+    events.record(
+        state,
+        "success",
+        "Book info updated",
+        book.title or book.id,
+        page=f"/books?book={book.id}",
+        details=[f"Refreshed title, author, tags, badge and cover for {book.title or book.id}."],
+        notify=False,
+    )
     return JSONResponse({"ok": True, "book": book_json(state, book)})
 
 
@@ -305,8 +391,19 @@ async def fetch_cover(book_id: str, request: Request, user: str = Depends(requir
         book.badge = "Deleted"
         book.status = "Inactive"
         state.books.update_book(book)
+        event = events.record(
+            state,
+            "warning",
+            "Book deleted",
+            f"Royal Road returned 404 for {book.title or book.url}.",
+            page="/books",
+            details=[
+                f"Royal Road returned 404 for {book.title or book.url} ({book.id}).",
+                "The book was marked Deleted and set to Inactive; local files were kept.",
+            ],
+        )
         return JSONResponse(
-            {"ok": False, "deleted": True, "book": book_json(state, book)},
+            {"ok": False, "deleted": True, "book": book_json(state, book), "notification": event},
             status_code=410,
         )
     except ScrapeError as exc:
@@ -323,6 +420,18 @@ async def fetch_cover(book_id: str, request: Request, user: str = Depends(requir
     stored = state.chapters.get_chapters(book.id)
     if stored:
         await asyncio.to_thread(generate_epub, book.id, stored, book, state.chapters)
+    events.record(
+        state,
+        "success",
+        "Cover saved",
+        book.title or book.id,
+        page=f"/books?book={book.id}",
+        details=[
+            f"Downloaded and saved the cover for {book.title or book.id}.",
+            f"EPUB rebuilt from {len(stored)} chapter(s)." if stored else "No chapters to rebuild yet.",
+        ],
+        notify=False,
+    )
     return JSONResponse({"ok": True, "book": book_json(state, book)})
 
 
@@ -365,6 +474,18 @@ async def upload_cover(
     stored = state.chapters.get_chapters(book.id)
     if stored:
         await asyncio.to_thread(generate_epub, book.id, stored, book, state.chapters)
+    events.record(
+        state,
+        "success",
+        "Cover uploaded",
+        book.title or book.id,
+        page=f"/books?book={book.id}",
+        details=[
+            f"Uploaded a new cover for {book.title or book.id}.",
+            f"EPUB rebuilt from {len(stored)} chapter(s)." if stored else "No chapters to rebuild yet.",
+        ],
+        notify=False,
+    )
     return JSONResponse({"ok": True, "book": book_json(state, book)})
 
 
@@ -388,6 +509,18 @@ async def rebuild_epub(book_id: str, request: Request, user: str = Depends(requi
     path = await asyncio.to_thread(generate_epub, book.id, stored, book, state.chapters)
     if path is None:
         raise HTTPException(status_code=400, detail="EPUB could not be generated")
+    events.record(
+        state,
+        "success",
+        "EPUB rebuilt",
+        Path(path).name,
+        page=f"/books?book={book.id}",
+        details=[
+            f"Rebuilt the EPUB for {book.title or book.id} from {len(stored)} chapter(s).",
+            f"Saved {Path(path).name}.",
+        ],
+        notify=False,
+    )
     return JSONResponse({"ok": True, "name": Path(path).name})
 
 
@@ -433,4 +566,13 @@ async def cancel_job(job_id: str, request: Request, user: str = Depends(require_
     state = get_state(request)
     if not state.jobs.cancel(job_id):
         raise HTTPException(status_code=409, detail="Job is not running")
+    events.record(
+        state,
+        "warning",
+        "Job cancelled",
+        job_id,
+        page="/books",
+        details=[f"Cancelled job {job_id}."],
+        notify=False,
+    )
     return JSONResponse({"ok": True})

@@ -8,9 +8,9 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from .. import logs
 from ..epub import fetch_chapter as epub_fetch_chapter, generate_epub
 from ..scrape import ScrapeError
+from . import events
 from .auth import require_login
 from .deps import book_json, find_book
 from .reader import sanitize
@@ -95,18 +95,23 @@ async def editor_save(request: Request, user: str = Depends(require_login)):
     generate_epub(item.id, stored, item, state.chapters)
     state.books.update_book(item)
 
-    logs.log_operation(f"Edited {name} for {item.title or item.id}", "Books")
-    state.notifications.publish(
+    event = events.record(
+        state,
         "success",
         "Chapter saved",
         f"{name} saved and the EPUB rebuilt.",
         page=f"/chapters?book={item.id}",
+        details=[
+            f"Saved {name} for {item.title or item.id}.",
+            "The EPUB was rebuilt.",
+        ],
     )
     return JSONResponse(
         {
             "ok": True,
             "filename": path.name,
             "book": book_json(state, item, include_chapters=True),
+            "notification": event,
         }
     )
 
@@ -144,4 +149,13 @@ async def editor_fetch(request: Request, user: str = Depends(require_login)):
     item.recount(stored)
     generate_epub(item.id, stored, item, state.chapters)
     state.books.update_book(item)
+    events.record(
+        state,
+        "success",
+        "Chapter fetched",
+        chapter.name or chapter.url,
+        page=f"/chapters?book={item.id}",
+        details=[f"Fetched {chapter.name or chapter.url} for {item.title or item.id} and rebuilt the EPUB."],
+        notify=False,
+    )
     return JSONResponse({"ok": True, "html": html})

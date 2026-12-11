@@ -14,6 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from .. import http, logs
 from ..backup import create_backup, last_backup_date
 from ..settings import apply_dict, as_dict, get_int, load_settings, save_settings
+from . import events
 from .auth import require_login
 from .state import get_state
 
@@ -100,6 +101,18 @@ async def update_settings(request: Request, user: str = Depends(require_login)):
     if payload.get("timezone"):
         state.config.set_timezone(str(payload["timezone"]))
         state.scheduler.set_timezone(state.config.timezone)
+    events.record(
+        state,
+        "success",
+        "Settings saved",
+        "",
+        page="/settings",
+        category="Web",
+        details=[
+            "Updated " + ", ".join(sorted(payload)) + "." if payload else "No settings changed.",
+        ],
+        notify=False,
+    )
     return JSONResponse({"ok": True, "settings": as_dict(settings)})
 
 
@@ -133,6 +146,16 @@ async def change_username(request: Request, user: str = Depends(require_login)):
     state.config.username = username
     state.config.save()
     request.session["user"] = username
+    events.record(
+        state,
+        "success",
+        "Username changed",
+        username,
+        page="/settings",
+        category="Web",
+        details=[f"The web login username was changed to {username}."],
+        notify=False,
+    )
     return JSONResponse({"ok": True, "username": username})
 
 
@@ -155,9 +178,26 @@ async def create_backup_now(request: Request, user: str = Depends(require_login)
     )
     if path is None:
         raise HTTPException(status_code=500, detail="Backup failed")
-    logs.log_backup(f"Manual backup {path.name}")
-    state.notifications.publish("success", "Backup created", path.name, page="/settings")
-    return JSONResponse({"ok": True, "name": Path(path).name, "backups": _backups(state.config)})
+    event = events.record(
+        state,
+        "success",
+        "Backup created",
+        path.name,
+        page="/settings",
+        category="Backup",
+        details=[
+            f"Created backup {path.name}.",
+            f"Kept the newest {keep} backup(s).",
+        ],
+    )
+    return JSONResponse(
+        {
+            "ok": True,
+            "name": Path(path).name,
+            "backups": _backups(state.config),
+            "notification": event,
+        }
+    )
 
 
 @router.delete("/backup/{name}")
@@ -168,8 +208,20 @@ async def delete_backup(name: str, request: Request, user: str = Depends(require
     path = state.config.backup_dir / name
     if not path.is_file():
         raise HTTPException(status_code=404, detail="Backup not found")
+    size = path.stat().st_size
     path.unlink()
-    return JSONResponse({"ok": True, "backups": _backups(state.config)})
+    event = events.record(
+        state,
+        "success",
+        "Backup deleted",
+        name,
+        page="/settings",
+        category="Backup",
+        details=[f"Deleted backup {name} ({size} bytes)."],
+    )
+    return JSONResponse(
+        {"ok": True, "backups": _backups(state.config), "notification": event}
+    )
 
 
 @router.get("/backup/{name}/download")
@@ -245,11 +297,18 @@ async def import_backup(
     except Exception:
         pass
 
-    logs.log_web(f"Imported backup {filename} ({extracted} files)")
-    state.notifications.publish(
+    event = events.record(
+        state,
         "success",
         "Backup imported",
         f"{filename} restored {extracted} files.",
         page="/settings",
+        category="Backup",
+        details=[
+            f"Imported {filename} and restored {extracted} file(s).",
+            "Settings, schedules and the library were reloaded.",
+        ],
     )
-    return JSONResponse({"ok": True, "name": filename, "imported": extracted})
+    return JSONResponse(
+        {"ok": True, "name": filename, "imported": extracted, "notification": event}
+    )
