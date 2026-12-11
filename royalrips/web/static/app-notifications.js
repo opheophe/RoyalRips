@@ -15,6 +15,7 @@ const jfNotifState = {
   lastSeen: null,
   lastRead: null,
   unread: 0,
+  unreadEvents: new Map(),
   checking: false,
   initialized: false,
   history: [],
@@ -67,6 +68,33 @@ function jfNotifKindLabel(kind) {
   return "Info";
 }
 
+// Severity is the worst of the notification kind and its detail lines. A
+// success event with an ERROR line must not display as green.
+const JF_NOTIF_SEVERITY_RANK = { info: 0, success: 1, warning: 2, error: 3 };
+const JF_NOTIF_SEVERITY_NAMES = ["info", "success", "warning", "error"];
+const JF_NOTIF_ERROR_LEVELS = ["ERROR", "CRITICAL", "FATAL", "EXCEPTION"];
+const JF_NOTIF_WARNING_LEVELS = ["WARN", "WARNING"];
+
+function jfNotifSeverityRank(event) {
+  let rank = JF_NOTIF_SEVERITY_RANK[jfNotifKind(event && event.kind)] ?? 0;
+  const details = Array.isArray(event && event.details) ? event.details : [];
+  for (const line of details) {
+    const level = String((line && line.level) || "").toUpperCase();
+    if (JF_NOTIF_ERROR_LEVELS.includes(level)) rank = Math.max(rank, 3);
+    else if (JF_NOTIF_WARNING_LEVELS.includes(level)) rank = Math.max(rank, 2);
+  }
+  return rank;
+}
+
+function jfNotifSeverity(event) {
+  // The server annotates every stored event, including old history. Fall back
+  // to the local rule for local toasts and pre-1.5.8 events.
+  if (event && JF_NOTIF_SEVERITY_RANK[event.severity] !== undefined) {
+    return event.severity;
+  }
+  return JF_NOTIF_SEVERITY_NAMES[jfNotifSeverityRank(event)] || "info";
+}
+
 function jfNotifWhen(ts) {
   const date = new Date(Number(ts) * 1000);
   if (isNaN(date.getTime())) return "";
@@ -114,7 +142,7 @@ function jfNotifHost() {
 function jfNotify(options) {
   if (!jfNotifState.enabled) return null;
   const opts = typeof options === "string" ? { message: options } : (options || {});
-  const kind = jfNotifKind(opts.kind);
+  const rawKind = jfNotifKind(opts.kind);
   const id = opts.id === undefined || opts.id === null ? null : Number(opts.id);
   if (id !== null && jfNotifState.shownIds.has(id)) return null;
   const key = opts.key || (id !== null ? "id:" + id : null);
@@ -127,11 +155,16 @@ function jfNotify(options) {
     : [];
   if (!details.length && (opts.message || opts.title)) {
     details = [{
-      level: kind === "error" ? "ERROR" : "INFO",
+      level: rawKind === "error" ? "ERROR" : "INFO",
       message: String(opts.message || opts.title),
       ts: opts.ts || Date.now() / 1000,
     }];
   }
+  const kind = jfNotifSeverity({
+    kind: rawKind,
+    details: details,
+    severity: opts.severity,
+  });
 
   const sticky = opts.sticky === undefined ? kind === "error" : !!opts.sticky;
   const timeout = sticky
@@ -261,24 +294,47 @@ function jfNotifyEvent(event) {
     link_label: event.link_label,
     ts: event.ts,
     details: event.details,
+    severity: event.severity,
     detail_count: event.detail_count,
     warning_count: event.warning_count,
     error_count: event.error_count,
   });
 }
 
+function jfNotifUnreadSeverity() {
+  let rank = -1;
+  for (const event of jfNotifState.unreadEvents.values()) {
+    rank = Math.max(rank, jfNotifSeverityRank(event));
+  }
+  return rank < 0 ? "info" : JF_NOTIF_SEVERITY_NAMES[rank];
+}
+
 function jfNotifBadge() {
   const badge = document.getElementById("notif-badge");
   if (!badge) return;
   const count = Math.max(0, jfNotifState.unread);
+  const severity = jfNotifUnreadSeverity();
   badge.hidden = count === 0;
   badge.textContent = count > 99 ? "99+" : String(count);
+  badge.dataset.severity = severity;
+  badge.className = "notif-badge" + (count ? " notif-badge-" + severity : "");
   const bell = document.getElementById("notif-bell");
   if (bell) {
+    if (count) {
+      bell.dataset.severity = severity;
+    } else {
+      delete bell.dataset.severity;
+    }
     bell.setAttribute(
       "aria-label",
-      count ? "Notifications (" + count + " unread)" : "Notifications",
+      count
+        ? "Notifications (" + count + " unread, highest severity: " + severity + ")"
+        : "Notifications",
     );
+    bell.title = count
+      ? count + " unread notification" + (count === 1 ? "" : "s") +
+        " — highest severity: " + severity
+      : "Notifications";
   }
 }
 
@@ -294,12 +350,13 @@ function jfNotifRenderHistory() {
     return;
   }
   [...jfNotifState.history].reverse().forEach((event) => {
-    const kind = jfNotifKind(event.kind);
+    const kind = jfNotifSeverity(event);
     const item = el("div", {
       class: "notif-item notif-item-" + kind + " notif-item-clickable",
       tabindex: "0",
       role: "button",
-      "aria-label": "View details: " + String(event.title || "Notification"),
+      "aria-label": jfNotifKindLabel(kind) + ": " +
+        String(event.title || "Notification") + ". View details.",
     });
     item.appendChild(el("span", { class: "notif-item-dot", "aria-hidden": "true" }));
     const body = el("div", { class: "notif-item-body" });
@@ -351,7 +408,7 @@ function jfNotifCloseDetail() {
 function jfNotifRenderDetail(event) {
   const dialog = document.getElementById("notif-detail");
   if (!dialog) return;
-  const kind = jfNotifKind(event.kind);
+  const kind = jfNotifSeverity(event);
   dialog.dataset.kind = kind;
 
   const title = document.getElementById("notif-detail-title");
@@ -479,6 +536,7 @@ async function jfNotifFetchHistory(markRead) {
     if (markRead) {
       jfNotifState.lastSeen = Math.max(jfNotifState.lastSeen || 0, latest);
       jfNotifState.lastRead = latest;
+      jfNotifState.unreadEvents.clear();
       jfNotifState.unread = 0;
       jfNotifRemember(JF_NOTIF_LAST_SEEN_KEY, jfNotifState.lastSeen);
       jfNotifRemember(JF_NOTIF_LAST_READ_KEY, jfNotifState.lastRead);
@@ -491,10 +549,18 @@ async function jfNotifFetchHistory(markRead) {
       // this page loaded) but has not opened the bell for yet. Events newer
       // than lastSeen are counted when the poller actually toasts them.
       const seen = jfNotifState.lastSeen === null ? Infinity : jfNotifState.lastSeen;
-      jfNotifState.unread = jfNotifState.history.filter((event) => {
+      jfNotifState.unreadEvents.clear();
+      jfNotifState.history.forEach((event) => {
         const eventId = Number(event.id);
-        return eventId > (jfNotifState.lastRead || 0) && eventId <= seen;
-      }).length;
+        if (
+          Number.isFinite(eventId) &&
+          eventId > (jfNotifState.lastRead || 0) &&
+          eventId <= seen
+        ) {
+          jfNotifState.unreadEvents.set(eventId, event);
+        }
+      });
+      jfNotifState.unread = jfNotifState.unreadEvents.size;
     }
     jfNotifRenderHistory();
     jfNotifBadge();
@@ -513,13 +579,16 @@ async function jfNotifCheck() {
     );
     if (!data || !data.ok) return;
     const items = Array.isArray(data.events) ? data.events : [];
+    // While the panel is open the user is already looking at the results, so
+    // acknowledge new events instead of flashing a badge over the list.
+    const panelOpen = jfNotifState.panelOpen;
     let lastFromItems = null;
     for (const event of items) {
       const eventId = Number(event.id);
       if (!Number.isFinite(eventId)) continue;
-      const fresh = jfNotifyEvent(event);
-      if (fresh && eventId > (jfNotifState.lastRead || 0)) {
-        jfNotifState.unread += 1;
+      jfNotifyEvent(event);
+      if (!panelOpen && eventId > (jfNotifState.lastRead || 0)) {
+        jfNotifState.unreadEvents.set(eventId, jfNotifNormalize(event));
       }
       lastFromItems = eventId;
     }
@@ -530,7 +599,14 @@ async function jfNotifCheck() {
     if (!more) nextSeen = Math.max(nextSeen, Number(data.latest || 0));
     jfNotifState.lastSeen = nextSeen;
     jfNotifRemember(JF_NOTIF_LAST_SEEN_KEY, nextSeen);
+    if (panelOpen) {
+      jfNotifState.lastRead = Math.max(jfNotifState.lastRead || 0, nextSeen);
+      jfNotifRemember(JF_NOTIF_LAST_READ_KEY, jfNotifState.lastRead);
+      jfNotifState.unreadEvents.clear();
+    }
+    jfNotifState.unread = jfNotifState.unreadEvents.size;
     jfNotifBadge();
+    if (panelOpen) jfNotifFetchHistory(true);
 
     // The API returns one page at a time. Drain the rest without skipping the
     // events that fell beyond the page when a lot of work finished at once.
@@ -559,6 +635,7 @@ function jfNotifSetPanel(open) {
       jfNotifState.lastSeen || 0,
     );
     jfNotifState.unread = 0;
+    jfNotifState.unreadEvents.clear();
     jfNotifRemember(JF_NOTIF_LAST_READ_KEY, jfNotifState.lastRead);
     jfNotifBadge();
     jfNotifFetchHistory(true);

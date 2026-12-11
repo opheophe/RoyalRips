@@ -10,6 +10,12 @@
   padding: 0.2rem;
   cursor: pointer;
 }
+/* The unread colour is the most severe unread notification. Placed before
+   :hover so hovering still promotes the icon to the normal text colour. */
+.notif-bell[data-severity="error"] { color: var(--danger); }
+.notif-bell[data-severity="warning"] { color: var(--warn); }
+.notif-bell[data-severity="success"] { color: var(--ok); }
+.notif-bell[data-severity="info"] { color: var(--accent); }
 .notif-bell:hover { color: var(--text); border: 0; }
 .notif-bell:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 5px; }
 .notif-badge {
@@ -20,13 +26,18 @@
   height: 16px;
   padding: 0 4px;
   border-radius: 999px;
-  background: var(--danger);
-  color: #fff;
+  background: var(--accent);
+  color: #08111a;
   font-size: 0.64rem;
   font-weight: 700;
   line-height: 16px;
   text-align: center;
+  box-shadow: 0 0 0 2px var(--panel);
 }
+.notif-badge-error { background: var(--danger); }
+.notif-badge-warning { background: var(--warn); }
+.notif-badge-success { background: var(--ok); }
+.notif-badge-info { background: var(--accent); }
 .notif-badge[hidden] { display: none; }
 
 .notif-panel {

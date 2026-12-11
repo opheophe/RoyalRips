@@ -295,6 +295,47 @@ def test_notification_details_keep_timestamps(client):
     assert details[1]["ts"] > 0
 
 
+def test_notification_severity_uses_the_most_severe_detail(client):
+    state = client.app.state.royalrips
+
+    plain = state.notifications.publish("success", "Done", "The task finished.")
+    assert plain["severity"] == "success"
+
+    mixed = state.notifications.publish(
+        "success",
+        "Finished with a problem",
+        "One line failed.",
+        details=[
+            {"level": "INFO", "message": "ok"},
+            {"level": "ERROR", "message": "boom"},
+        ],
+    )
+    assert mixed["severity"] == "error"
+
+    warned = state.notifications.publish(
+        "success",
+        "Finished with a warning",
+        "One line warned.",
+        details=[{"level": "WARN", "message": "careful"}],
+    )
+    assert warned["severity"] == "warning"
+
+    escalated = state.notifications.publish(
+        "warning",
+        "Warned then failed",
+        "One line failed.",
+        details=[{"level": "ERROR", "message": "boom"}],
+    )
+    assert escalated["severity"] == "error"
+
+    listed = client.get("/api/notifications?limit=20").json()["events"]
+    by_id = {event["id"]: event for event in listed}
+    assert by_id[plain["id"]]["severity"] == "success"
+    assert by_id[mixed["id"]]["severity"] == "error"
+    assert by_id[warned["id"]]["severity"] == "warning"
+    assert by_id[escalated["id"]]["severity"] == "error"
+
+
 def test_identical_notifications_are_deduped(client):
     state = client.app.state.royalrips
     first = state.notifications.publish("success", "Done", "The task finished.")

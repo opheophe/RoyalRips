@@ -23,6 +23,27 @@ MAX_DETAIL_LINES = 200
 DEDUPE_SECONDS = 15.0
 KINDS = {"success", "error", "warning", "info"}
 
+# Display severity. A notification can be stored with a "success" kind while one
+# of its detail lines is an error; the most severe line always wins.
+SEVERITY_RANK = {"info": 0, "success": 1, "warning": 2, "error": 3}
+SEVERITY_NAMES = ("info", "success", "warning", "error")
+_ERROR_LEVELS = {"ERROR", "CRITICAL", "FATAL", "EXCEPTION"}
+_WARNING_LEVELS = {"WARN", "WARNING"}
+
+
+def severity_of(kind: str, details: list | None = None) -> str:
+    """Return the display severity for an event and its detail lines."""
+    rank = SEVERITY_RANK.get(kind, 0)
+    for item in details or []:
+        if not isinstance(item, dict):
+            continue
+        level = str(item.get("level") or "").strip().upper()
+        if level in _ERROR_LEVELS:
+            rank = max(rank, 3)
+        elif level in _WARNING_LEVELS:
+            rank = max(rank, 2)
+    return SEVERITY_NAMES[rank]
+
 
 def _clean(value: object, limit: int) -> str:
     text = str(value or "").strip()
@@ -96,6 +117,7 @@ class NotificationStore:
                     and old.get("title") == clean_title
                     and old.get("message") == clean_message
                 ):
+                    old["severity"] = severity_of(old.get("kind"), old.get("details"))
                     return old
             event = {
                 "id": self._next_id,
@@ -137,6 +159,7 @@ class NotificationStore:
                             "ts": now,
                         }
                     )
+            event["severity"] = severity_of(event["kind"], event["details"])
             self._events.append(event)
             self._prune()
             self._save()
@@ -152,6 +175,10 @@ class NotificationStore:
             self._load()
             self._prune()
             events = [e for e in self._events if int(e.get("id") or 0) > after]
+            # Recompute on read so events written by older versions are annotated
+            # too, and a rule change applies to all history.
+            for event in events:
+                event["severity"] = severity_of(event.get("kind"), event.get("details"))
             count = max(1, min(limit, MAX_EVENTS))
             return events[-count:] if newest else events[:count]
 
